@@ -111,8 +111,17 @@ export async function refreshPackage(pkgId: number): Promise<any> {
   } catch (e: any) {
     console.warn(`[tracking] package ${pkgId}: ${e?.message}`);
     return await one(`UPDATE packages SET checked_at=now(), tracking_error=$2 WHERE id=$1 RETURNING *`,
-      [pkgId, String(e?.message ?? "Couldn't reach the tracking service").slice(0, 300)]);
+      [pkgId, friendlyError(String(e?.message ?? ""), p.carrier).slice(0, 300)]);
   }
+}
+
+/** Turn EasyPost's error text into something the shop can act on. */
+function friendlyError(msg: string, carrier: string) {
+  const who = carrier && carrier !== "Other" ? carrier : "this carrier";
+  if (/credentials not found/i.test(msg))
+    return `EasyPost needs your ${who} account connected before it can track ${who} packages (EasyPost dashboard → Carriers → Add carrier). It will start tracking on its own once that's done.`;
+  if (/not supported|invalid tracking/i.test(msg)) return `${who} tracking isn't available for this number. Update the status by hand.`;
+  return msg || "Couldn't reach the tracking service. It will try again in a couple of hours.";
 }
 
 /** Packages that are still on the way and due for a check. */
