@@ -180,7 +180,7 @@ const ShipmentSchema = z.object({
     tracking_number: z.string().nullable().describe("Carrier tracking number exactly as printed, without spaces; null if the email has none (common for Amazon)"),
     carrier: z.enum(CARRIERS).nullable(),
     vendor: z.string().nullable().describe("The business that sold/shipped the goods (the original sender if the email was forwarded)"),
-    description: z.string().nullable().describe("Short description of what is in the shipment, e.g. '16oz cups, 2 cases' (max 80 chars)"),
+    description: z.string().nullable().describe("What is in the shipment, named the way a shop owner would say it, e.g. '16oz paper cold cups, 2 cases' or 'Ancho chili peppers, 2 lb'. Mention a quantity only when it is more than 1. Max 80 characters."),
     order_number: z.string().nullable(),
     expected_date: z.string().nullable().describe("Expected or actual delivery date as YYYY-MM-DD, or null"),
     tracking_link: z.string().nullable().describe("The https link in the email for tracking this shipment, if any"),
@@ -211,6 +211,7 @@ Resolve relative dates ("Arriving Thursday", "tomorrow") against the email's sen
   if (!out || !out.is_shipping_email) return [];
   return out.shipments.map((s) => ({
     ...s,
+    vendor: s.vendor && /amazon/i.test(s.vendor) ? "Amazon" : s.vendor,
     tracking_number: s.tracking_number ? s.tracking_number.replace(/\s+/g, "").toUpperCase() : null,
     expected_date: s.expected_date && /^\d{4}-\d{2}-\d{2}$/.test(s.expected_date) ? s.expected_date : null,
     tracking_link: s.tracking_link && /^https:\/\//i.test(s.tracking_link) ? s.tracking_link : null,

@@ -36,7 +36,8 @@ const norm = (tn: string) => tn.replace(/\s+/g, "").toUpperCase();
 async function upsertShipment(s: FoundShipment, sent: Date): Promise<[number, boolean]> {
   const realTn = s.tracking_number ? norm(s.tracking_number) : null;
   const carrier = (s.carrier && s.carrier !== "Other" ? s.carrier : null) ?? (realTn ? detectCarrier(realTn) : null) ?? (s.vendor === "Amazon" ? "Amazon" : "Other");
-  const vendorKey = (s.vendor ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (s.vendor && /amazon/i.test(s.vendor)) s = { ...s, vendor: "Amazon" };
+  const vendorKey = (s.vendor ?? "").toLowerCase().replace(/^www\./, "").replace(/[^a-z0-9]/g, "");
   const ref = s.order_number ? `${vendorKey}:${s.order_number}` : null;
   const tn = realTn ?? (s.order_number ? `Order ${s.order_number}` : null);
   if (!tn) throw new Error("No tracking or order number");
