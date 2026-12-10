@@ -6,7 +6,9 @@ import { refreshPackage, refreshDue, trackingEnabled } from "../services/trackin
 
 const r = Router();
 
-export const CARRIERS = ["USPS", "UPS", "FedEx", "DHL", "Amazon", "OnTrac", "Alaska Air Cargo", "Lynden", "Other"] as const;
+export const CARRIERS = ["USPS", "UPS", "FedEx", "DHL", "Amazon", "OnTrac", "Carlile", "Lynden", "Alaska Air Cargo", "Other"] as const;
+/** Freight carriers the tracking service can't follow: tracked by hand, with a link to their own portal. */
+export const MANUAL_CARRIERS = new Set(["Carlile", "Lynden", "Alaska Air Cargo"]);
 
 /** Best-effort carrier guess from the tracking number format. */
 export function detectCarrier(tn: string): string | null {
@@ -19,7 +21,8 @@ export function detectCarrier(tn: string): string | null {
   return null;
 }
 
-export function trackingUrl(carrier: string, tn: string): string | null {
+export function trackingUrl(carrier: string, tn: string, link?: string | null): string | null {
+  if (link) return link;
   const t = encodeURIComponent(tn.replace(/\s+/g, ""));
   switch (carrier) {
     case "USPS": return `https://tools.usps.com/go/TrackConfirmAction?tLabels=${t}`;
@@ -28,6 +31,7 @@ export function trackingUrl(carrier: string, tn: string): string | null {
     case "DHL": return `https://www.dhl.com/us-en/home/tracking/tracking-express.html?tracking-id=${t}`;
     case "Amazon": return `https://www.amazon.com/progress-tracker/package?trackingId=${t}`;
     case "OnTrac": return `https://www.ontrac.com/tracking/?number=${t}`;
+    case "Carlile": return "https://www.carlile.biz/track-your-shipment/";
     case "Alaska Air Cargo": return `https://www.alaskacargo.com/tracking?awb=${t}`;
     default: return `https://www.google.com/search?q=${t}+tracking`;
   }
@@ -46,9 +50,15 @@ const Body = z.object({
   cost: optNum,
   notes: optStr,
   auto_track: z.boolean().optional().default(true),
+  /** A tracking page to open instead of the carrier's usual one (e.g. a Carlile MyConnect link). */
+  tracking_link: z.preprocess((v) => {
+    if (typeof v !== "string" || !v.trim()) return null;
+    const s = v.trim();
+    return /^[a-z]+:/i.test(s) ? s : `https://${s}`;
+  }, z.string().url().refine((u) => /^https?:\/\//i.test(u), "Tracking link must be a web address").nullable()).optional().default(null),
 });
 
-const withUrl = (p: any) => (p ? { ...p, tracking_url: trackingUrl(p.carrier, p.tracking_number) } : p);
+const withUrl = (p: any) => (p ? { ...p, tracking_url: trackingUrl(p.carrier, p.tracking_number, p.tracking_link), manual_carrier: MANUAL_CARRIERS.has(p.carrier) } : p);
 
 r.get("/", h(async (_req, res) => {
   const rows = await q(`SELECT p.*, o.id AS order_ref, s.name AS order_supplier FROM packages p
@@ -81,9 +91,11 @@ r.get("/detect", h(async (req, res) => {
 function normalize(b: z.infer<typeof Body>) {
   const carrier = b.carrier || detectCarrier(b.tracking_number) || "Other";
   const delivered_at = b.status === "delivered" ? b.delivered_at ?? today() : b.delivered_at;
-  return { ...b, carrier, delivered_at };
+  // Freight carriers can't be followed automatically, so don't try (and don't show errors for them).
+  const auto_track = MANUAL_CARRIERS.has(carrier) ? false : b.auto_track;
+  return { ...b, carrier, delivered_at, auto_track };
 }
-const cols = ["description", "vendor", "carrier", "tracking_number", "order_id", "status", "ordered_at", "expected_date", "delivered_at", "cost", "notes", "auto_track"] as const;
+const cols = ["description", "vendor", "carrier", "tracking_number", "order_id", "status", "ordered_at", "expected_date", "delivered_at", "cost", "notes", "auto_track", "tracking_link"] as const;
 
 /** Look a new or changed package up with the carrier straight away (never fails the save). */
 const track = async (row: any) => (row && row.status !== "delivered" && row.auto_track && trackingEnabled()

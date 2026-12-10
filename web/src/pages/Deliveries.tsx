@@ -5,14 +5,17 @@ import { api, useAct, useGet } from "../api";
 import { PageHead, Loading, Empty, Modal, Field, ErrorNote, confirmDelete } from "../components/ui";
 import { addDaysISO, date, dateTime, money, shortDate, todayISO } from "../fmt";
 
-const CARRIERS = ["", "USPS", "UPS", "FedEx", "DHL", "Amazon", "OnTrac", "Alaska Air Cargo", "Lynden", "Other"];
+const CARRIERS = ["", "USPS", "UPS", "FedEx", "DHL", "Amazon", "OnTrac", "Carlile", "Lynden", "Alaska Air Cargo", "Other"];
+/** Freight forwarders tracked by hand through their own portal. */
+const FREIGHT = new Set(["Carlile", "Lynden", "Alaska Air Cargo"]);
 const STATUSES = [["ordered", "Ordered"], ["in_transit", "In transit"], ["out_for_delivery", "Out for delivery"], ["delivered", "Delivered"], ["exception", "Problem"]] as const;
 const STATUS_BADGE: Record<string, string> = { ordered: "", in_transit: "info", out_for_delivery: "orange", delivered: "good", exception: "bad" };
 
 export function PackageForm({ pkg, initial, onClose }: { pkg?: any; initial?: any; onClose: () => void }) {
   const [f, setF] = useState<any>(() => pkg
     ? Object.fromEntries(Object.entries(pkg).map(([k, v]) => [k, v ?? ""]))
-    : { description: "", vendor: "", carrier: "", tracking_number: "", order_id: "", status: "ordered", ordered_at: todayISO(), expected_date: "", delivered_at: "", cost: "", notes: "", ...initial });
+    : { description: "", vendor: "", carrier: "", tracking_number: "", tracking_link: "", order_id: "", status: "ordered", ordered_at: todayISO(), expected_date: "", delivered_at: "", cost: "", notes: "", ...initial });
+  const freight = FREIGHT.has(f.carrier);
   const set = (k: string, v: any) => setF((p: any) => ({ ...p, [k]: v }));
   const [guess, setGuess] = useState<string | null>(null);
   const tracking = useGet<{ enabled: boolean }>("/packages/tracking");
@@ -31,15 +34,19 @@ export function PackageForm({ pkg, initial, onClose }: { pkg?: any; initial?: an
         </Field>
         <Field label="Carrier"><select value={f.carrier} onChange={(e) => set("carrier", e.target.value)}>
           {CARRIERS.map((c) => <option key={c} value={c}>{c || (guess ? `Auto (${guess})` : "Auto-detect")}</option>)}</select></Field>
+        <Field label={freight ? "Tracking link (MyConnect or portal)" : "Tracking link (optional)"} className="wide"
+          hint={freight ? `${f.carrier} can't be tracked automatically. Paste the shipment's link from ${f.carrier === "Carlile" ? "MyConnect" : "their portal"} and it opens with one click, so everything stays in one place.`
+            : "Only if you want a different page than the carrier's usual tracking page."}>
+          <input type="url" value={f.tracking_link} placeholder="https://…" onChange={(e) => set("tracking_link", e.target.value)} /></Field>
         <Field label="From (vendor)"><input type="text" value={f.vendor} onChange={(e) => set("vendor", e.target.value)} /></Field>
-        <Field label="Status" hint={tracking.data?.enabled && f.auto_track !== false ? "Filled in from the carrier" : undefined}>
+        <Field label="Status" hint={tracking.data?.enabled && f.auto_track !== false && !freight ? "Filled in from the carrier" : undefined}>
           <select value={f.status} onChange={(e) => set("status", e.target.value)}>
           {STATUSES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></Field>
         <Field label="Ordered"><input type="date" value={f.ordered_at} onChange={(e) => set("ordered_at", e.target.value)} /></Field>
         <Field label="Expected"><input type="date" value={f.expected_date} onChange={(e) => set("expected_date", e.target.value)} /></Field>
         <Field label="Cost ($)"><input type="number" step="0.01" value={f.cost} onChange={(e) => set("cost", e.target.value)} /></Field>
         <Field label="Notes" className="wide"><textarea value={f.notes} onChange={(e) => set("notes", e.target.value)} /></Field>
-        {tracking.data?.enabled && <label className="field inline wide"><input type="checkbox" checked={f.auto_track !== false}
+        {tracking.data?.enabled && !freight && <label className="field inline wide"><input type="checkbox" checked={f.auto_track !== false}
           onChange={(e) => set("auto_track", e.target.checked)} /> Update status and arrival date automatically from the carrier</label>}
       </div>
       <ErrorNote error={save.error ?? del.error} />
@@ -127,14 +134,20 @@ function PackageRow({ p, auto, refreshing, onEdit, onStatus, onRefresh }: {
   const tracked = auto && p.auto_track;
   return (<>
     <div className="delivery">
-      <div className="ic"><Icon name="package" size={22} /></div>
+      <div className="ic"><Icon name={p.manual_carrier ? "truck" : "package"} size={22} /></div>
       <div style={{ minWidth: 0 }}>
         <b>{p.description}</b>
         <div className="muted small">
           {[p.vendor, p.expected_date && (p.status === "delivered" ? `delivered ${shortDate(p.delivered_at)}` : `expected ${date(p.expected_date)}`), p.cost ? money(p.cost) : null].filter(Boolean).join(" · ")}
           {p.order_id && <> · <Link to={`/orders/${p.order_id}`}>order #{p.order_id}</Link></>}
         </div>
-        <div className="small"><a href={p.tracking_url} target="_blank" rel="noreferrer">{p.carrier} <span className="num">{p.tracking_number}</span> <Icon name="external" size={12} /></a></div>
+        <div className="small row" style={{ gap: 6 }}>
+          <a href={p.tracking_url} target="_blank" rel="noreferrer">{p.carrier} <span className="num">{p.tracking_number}</span> <Icon name="external" size={12} /></a>
+          <CopyButton text={p.tracking_number} />
+          {p.manual_carrier && <span className="muted">· {p.tracking_link ? `opens ${p.carrier === "Carlile" ? "MyConnect" : "their portal"}` : "tracked by hand"}</span>}
+        </div>
+        {p.manual_carrier && !p.tracking_link && p.status !== "delivered" && <div className="small muted">
+          Paste the {p.carrier === "Carlile" ? "MyConnect" : "tracking"} link with <button className="linkish" onClick={onEdit}>Edit</button> to open it in one click.</div>}
         {tracked && p.last_event && <div className="small">
           <b>{p.last_event}</b>{p.last_location && <> · {p.last_location}</>}{p.last_event_at && <span className="muted"> · {dateTime(p.last_event_at)}</span>}
           {events.length > 1 && <> · <button className="linkish" onClick={() => setOpen(!open)}>{open ? "Hide history" : `History (${events.length})`}</button></>}
@@ -156,6 +169,13 @@ function PackageRow({ p, auto, refreshing, onEdit, onStatus, onRefresh }: {
       {events.map((e, i) => <li key={i}><span className="muted small">{e.at ? dateTime(e.at) : ""}</span> {e.text}{e.where && <span className="muted"> · {e.where}</span>}</li>)}
     </ol>}
   </>);
+}
+
+function CopyButton({ text }: { text: string }) {
+  const [done, setDone] = useState(false);
+  return <button className="linkish small" title="Copy the tracking number" onClick={async () => {
+    try { await navigator.clipboard.writeText(text); setDone(true); setTimeout(() => setDone(false), 1500); } catch { /* clipboard blocked */ }
+  }}>{done ? "copied" : "copy #"}</button>;
 }
 
 function OrderRow({ o }: { o: any }) {
