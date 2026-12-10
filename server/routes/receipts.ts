@@ -137,7 +137,7 @@ r.post("/:id/apply", h(async (req, res) => {
   res.json(result);
 }));
 
-/** Create inventory items for every unmatched line Claude suggested one for, and link them. */
+/** Create inventory items for every unmatched line the AI suggested one for, and link them. */
 r.post("/:id/create-suggested", h(async (req, res) => {
   const receiptId = id(req);
   const created = await tx(async (c) => {

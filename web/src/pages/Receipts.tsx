@@ -48,7 +48,7 @@ export default function Receipts() {
 
   return (
     <div className="stack">
-      <PageHead title="Scan a receipt" sub="Snap a photo of a shopping receipt. Claude reads every line, converts it to your standard units, and matches it to inventory — you review, then prices (and stock) update in one tap." />
+      <PageHead title="Scan a receipt" sub="Snap a photo of a shopping receipt. AI reads every line, converts it to your standard units, and matches it to inventory — you review, then prices (and stock) update in one tap." />
       <div className={`dropzone ${drag ? "drag" : ""}`} onClick={() => input.current?.click()}
         onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
         onDrop={(e) => { e.preventDefault(); setDrag(false); onFiles(e.dataTransfer.files); }}>

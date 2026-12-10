@@ -1,14 +1,9 @@
-import Anthropic from "@anthropic-ai/sdk";
-import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
+import { zodTextFormat } from "openai/helpers/zod";
 import { z } from "zod";
+import { ai, aiErrorMessage, RECEIPT_MODEL } from "./ai.js";
 import { q, one, tx } from "../db.js";
 import { UNIT_CODES } from "../../shared/units.js";
 
-const MODEL = "claude-opus-5-5";
-
-// Lazily constructed so the app still boots without a key (scanning just reports an error).
-let client: Anthropic | null = null;
-const getClient = () => (client ??= new Anthropic());
 
 const ReceiptSchema = z.object({
   store_name: z.string().nullable(),
@@ -57,28 +52,26 @@ export async function scanReceipt(receiptId: number) {
 
     const b64 = Buffer.from(rec.file_data).toString("base64");
     const fileBlock = rec.mime_type === "application/pdf"
-      ? { type: "document" as const, source: { type: "base64" as const, media_type: "application/pdf" as const, data: b64 } }
-      : { type: "image" as const, source: { type: "base64" as const, media_type: rec.mime_type as "image/jpeg" | "image/png" | "image/webp" | "image/gif", data: b64 } };
+      ? { type: "input_file" as const, filename: "receipt.pdf", file_data: `data:application/pdf;base64,${b64}` }
+      : { type: "input_image" as const, image_url: `data:${rec.mime_type};base64,${b64}`, detail: "high" as const };
 
-    const response = await getClient().beta.messages.parse({
-      model: MODEL,
-      max_tokens: 16000,
-      betas: ["server-side-fallback-2026-07-01"],
-      fallbacks: "default",
-      output_config: { effort: "medium", format: betaZodOutputFormat(ReceiptSchema) },
-      system: SYSTEM,
-      messages: [{
+    const response = await ai().responses.parse({
+      model: RECEIPT_MODEL(),
+      instructions: SYSTEM,
+      reasoning: { effort: "medium" },
+      max_output_tokens: 16000,
+      input: [{
         role: "user",
         content: [
           fileBlock,
-          { type: "text", text: `Catalog (id, name, kind, base unit, custom units):\n${catalogText}\n\nExtract this receipt.` },
+          { type: "input_text", text: `Catalog (id, name, kind, base unit, custom units):\n${catalogText}\n\nExtract this receipt.` },
         ],
       }],
+      text: { format: zodTextFormat(ReceiptSchema, "receipt") },
     });
 
-    if (response.stop_reason === "refusal") throw new Error("The model declined to read this receipt.");
-    if (response.stop_reason === "max_tokens") throw new Error("Receipt was too long to read in one pass.");
-    const data = response.parsed_output;
+    if (response.status === "incomplete") throw new Error("Receipt was too long to read in one pass.");
+    const data = response.output_parsed;
     if (!data) throw new Error("Couldn't read structured data from the receipt.");
 
     const validIds = new Set(catalog.map((i: any) => i.id));
@@ -104,12 +97,7 @@ export async function scanReceipt(receiptId: number) {
         [receiptId, data.store_name, date, data.subtotal, data.tax, data.total, supplier?.id ?? null, JSON.stringify(data), data.shipping]);
     });
   } catch (err: any) {
-    let msg = err?.message ?? String(err);
-    if (err instanceof Anthropic.AuthenticationError || /authentication method/i.test(msg)) {
-      msg = "Receipt scanning isn't set up yet: ANTHROPIC_API_KEY is missing or invalid on the server.";
-    }
-    else if (err instanceof Anthropic.RateLimitError) msg = "Claude is rate limited right now — try rescanning in a minute.";
-    else if (err instanceof Anthropic.APIError) msg = `Claude API error: ${err.message}`;
+    const msg = aiErrorMessage(err, "Receipt scanning");
     console.error(`[receipts] scan ${receiptId} failed:`, msg);
     await q("UPDATE receipts SET status='failed', error=$2 WHERE id=$1", [receiptId, msg]);
   }

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { q, one, today } from "../db.js";
 import { h, id, HttpError, optNum, optStr, optDate } from "../util.js";
 import { refreshPackage, refreshDue, trackingEnabled } from "../services/tracking.js";
+import { aiEnabled } from "../services/ai.js";
 import { checkEmail, emailAddress, emailEnabled, emailState, recentImports } from "../services/emailInbox.js";
 
 const r = Router();
@@ -76,7 +77,7 @@ r.post("/:id/refresh", h(async (req, res) => {
 /** Shipping emails: is the SaavIQ mailbox being read, and what came in lately. */
 r.get("/email", h(async (_req, res) => {
   res.json({ enabled: emailEnabled(), address: emailAddress(), last_check: emailState.lastCheck, last_error: emailState.lastError,
-    reader: process.env.ANTHROPIC_API_KEY ? "claude" : "basic", recent: emailEnabled() ? await recentImports() : [] });
+    reader: aiEnabled() ? "ai" : "basic", recent: emailEnabled() ? await recentImports() : [] });
 }));
 
 r.post("/email/check", h(async (_req, res) => {

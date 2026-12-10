@@ -41,7 +41,7 @@ export default function ReceiptReview() {
   const apply = useAct(() => api<{ priced: number }>(`/receipts/${id}/apply`, { body: body() }));
   const rescan = useAct(() => api(`/receipts/${id}/rescan`, { method: "POST" }));
   const del = useAct(() => api(`/receipts/${id}`, { method: "DELETE" }), () => nav("/receipts"));
-  // Save what's on screen, create every item Claude suggested, then reload the matched lines.
+  // Save what's on screen, create every suggested item, then reload the matched lines.
   const createAll = useAct(async () => {
     await api(`/receipts/${id}`, { method: "PUT", body: body() });
     const r = await api<{ created: number }>(`/receipts/${id}/create-suggested`, { method: "POST" });
@@ -61,7 +61,7 @@ export default function ReceiptReview() {
   const fileUrl = `/api/receipts/${id}/file`;
   return (
     <div className="stack">
-      <PageHead title={`Receipt #${rec.id}`} sub={rec.status === "scanning" ? "Claude is reading this receipt — usually under a minute." : applied ? "Applied: prices and stock were updated from this receipt." : "Check each line, match anything Claude couldn't, then apply."}>
+      <PageHead title={`Receipt #${rec.id}`} sub={rec.status === "scanning" ? "Reading this receipt — usually under a minute." : applied ? "Applied: prices and stock were updated from this receipt." : "Check each line, match anything that wasn't matched, then apply."}>
         <Link className="btn secondary" to="/receipts"><Icon name="back" size={16} /> Receipts</Link>
         {!applied && rec.status !== "scanning" && <button className="btn secondary" onClick={() => rescan.mutate(undefined)}>Rescan</button>}
         {!applied && rec.status === "review" && <button className="btn secondary" disabled={save.isPending} onClick={() => save.mutate(undefined)}>Save</button>}
@@ -71,7 +71,7 @@ export default function ReceiptReview() {
       <ErrorNote error={apply.error ?? save.error ?? rescan.error} />
       {!applied && rec.status === "review" && suggestable > 0 && (
         <div className="alert info"><Icon name="sparkle" />
-          <div style={{ flex: 1 }}>{suggestable} line{suggestable === 1 ? " isn't" : "s aren't"} in your inventory yet. Claude suggested a name, type and unit for each — create them all in one go, or one at a time below.</div>
+          <div style={{ flex: 1 }}>{suggestable} line{suggestable === 1 ? " isn't" : "s aren't"} in your inventory yet. A name, type and unit are suggested for each — create them all in one go, or one at a time below.</div>
           <button className="btn sm" disabled={createAll.isPending} onClick={() => createAll.mutate(undefined)}>{createAll.isPending ? "Creating…" : `Create ${suggestable} item${suggestable === 1 ? "" : "s"}`}</button>
         </div>)}
       {createAll.data && <div className="alert good"><Icon name="check" /> Added {createAll.data.created} new item{createAll.data.created === 1 ? "" : "s"} to inventory and matched them. Check the units, then apply.</div>}

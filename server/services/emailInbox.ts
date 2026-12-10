@@ -82,8 +82,14 @@ export async function handleEmail(source: Buffer): Promise<string> {
   const messageId = mail.messageId || `${mail.date?.toISOString() ?? ""}:${mail.subject ?? ""}`;
   const from = mail.from?.value?.[0] ?? { name: "", address: "" };
   const sent = mail.date ?? new Date();
-  const seen = await one(`SELECT result FROM email_imports WHERE message_id=$1`, [messageId]);
-  if (seen) return seen.result === "skipped" || seen.result === "failed" ? NEEDS_LOOK : PROCESSED;
+  const seen = await one(`SELECT id, result, package_ids FROM email_imports WHERE message_id=$1`, [messageId]);
+  if (seen) {
+    // Already handled. If every package it made has since been deleted, read it again (e.g. to re-import it).
+    const ids: number[] = seen.package_ids ?? [];
+    const alive = ids.length ? (await one(`SELECT count(*)::int AS n FROM packages WHERE id = ANY($1)`, [ids])).n : 0;
+    if (ids.length && alive === 0) await q(`DELETE FROM email_imports WHERE id=$1`, [seen.id]);
+    else return seen.result === "skipped" || seen.result === "failed" ? NEEDS_LOOK : PROCESSED;
+  }
 
   const record = (result: string, ids: number[], note: string | null) => q(
     `INSERT INTO email_imports(message_id, from_addr, subject, received_at, result, package_ids, note) VALUES ($1,$2,$3,$4,$5,$6,$7)
@@ -109,7 +115,7 @@ export async function handleEmail(source: Buffer): Promise<string> {
       } catch (e: any) { console.warn("[email] shipment skipped:", e?.message); }
     }
     if (!ids.length) { await record("skipped", [], "Couldn't use the shipment details"); return NEEDS_LOOK; }
-    await record(created ? "created" : "updated", ids, reader === "claude" ? "Read by Claude" : null);
+    await record(created ? "created" : "updated", ids, reader === "ai" ? "Read by AI" : null);
     // Look new carrier-tracked packages up straight away
     if (trackingEnabled()) for (const pid of ids) await refreshPackage(pid).catch(() => null);
     return PROCESSED;
