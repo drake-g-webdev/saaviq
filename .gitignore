@@ -1,0 +1,9 @@
+node_modules
+dist
+.env
+.env.*
+!.env.example
+.DS_Store
+# Brand kit source files (licensed fonts, originals) stay local
+Saavedra's Brand Kit copy/
+*.log
