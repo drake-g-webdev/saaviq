@@ -19,6 +19,8 @@ const cfg = () => ({
 export const emailEnabled = () => !!cfg().pass;
 export const emailAddress = () => cfg().user;
 
+/** Carriers whose tracking page the app links to with the number filled in. */
+const BUILT_IN_LINKS = new Set(["USPS", "UPS", "FedEx", "DHL", "OnTrac"]);
 const PROCESSED = "SaavIQ Processed";
 const NEEDS_LOOK = "SaavIQ Needs a look";
 const EVERY_HOURS = 6;
@@ -46,6 +48,7 @@ async function upsertShipment(s: FoundShipment, sent: Date): Promise<[number, bo
     ? await one(`SELECT * FROM packages WHERE regexp_replace(upper(tracking_number), '\\s', '', 'g') = $1 ORDER BY id DESC LIMIT 1`, [realTn])
     : ref ? await one(`SELECT * FROM packages WHERE source_ref = $1 ORDER BY id DESC LIMIT 1`, [ref]) : null;
 
+  if (BUILT_IN_LINKS.has(carrier)) s = { ...s, tracking_link: null };
   if (existing) {
     // Hand-tracked packages take their status from the emails; carrier-tracked ones from the carrier.
     const nextStatus = existing.status === "delivered" ? "delivered"

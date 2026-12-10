@@ -82,7 +82,7 @@ function vendorName(name: string, address: string) {
   const domain = address.split("@")[1] ?? "";
   if (/amazon\./i.test(domain) || /amazon/i.test(name)) return "Amazon";
   const clean = name.replace(/\b(shipping|shipment|orders?|notifications?|no-?reply|customer service|tracking|team)\b/gi, "").replace(/[<>"]/g, "").trim();
-  if (clean && clean.length > 1) return clean;
+  if (clean && clean.length > 1) return clean.replace(/^www\./i, "");
   const parts = domain.split(".");
   const root = parts.length >= 2 ? parts[parts.length - 2] : domain;
   return root ? root.charAt(0).toUpperCase() + root.slice(1) : null;
