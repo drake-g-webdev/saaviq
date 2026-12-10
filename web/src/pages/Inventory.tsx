@@ -72,7 +72,8 @@ export default function Inventory() {
                         <td><KindBadge kind={i.kind} /></td>
                         <td>{i.supplier_name ?? <span className="muted">—</span>}</td>
                         <td className="right num nowrap">{i.price_per_base === null ? <span className="badge warn">no price</span> : <>{unitMoney(i.price_per_base)}<span className="muted"> /{i.base_unit}</span>
-                          {i.product_per_base !== null && i.price_per_base - i.product_per_base > 0.0000001 && <div className="muted small">incl. shipping</div>}</>}</td>
+                          {i.product_per_base !== null && i.price_per_base - i.product_per_base > 0.0000001 && <div className="muted small">incl. shipping</div>}
+                          {i.usable_pct !== null && Number(i.usable_pct) < 100 && <div className="muted small">{+Number(i.usable_pct)}% usable</div>}</>}</td>
                         <td className="right">{ch === null || Math.abs(ch) < 0.005 ? <span className="muted">—</span> :
                           <span className={`badge ${ch > 0 ? "bad" : "good"}`}>{ch > 0 ? "▲" : "▼"} {pct(Math.abs(ch))}</span>}</td>
                         <td className="right num nowrap">{low && <span className="badge bad" style={{ marginRight: 6 }}>low</span>}{qty(i.on_hand)} {i.base_unit}</td>

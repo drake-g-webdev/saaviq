@@ -88,7 +88,8 @@ export function LinesTable({ lines, onChange, items, recipes, costed, showNote =
               ? <span className="badge warn" title={c.issue}><Icon name="alert" size={12} /> {c.cost === null ? "?" : money(c.cost)}</span> : money(c.cost)}
               {c?.issue && !(it && c.cost === null && /^Can't convert/.test(c.issue)) && <div className="small" style={{ color: "var(--warn)", whiteSpace: "normal", maxWidth: 190, textAlign: "right" }}>{c.issue}</div>}
               {it && c?.cost === null && /^Can't convert/.test(c.issue ?? "") && <UnitFix item={it} unit={l.unit} onDone={onUnitAdded} />}</td>
-            <td className="small muted nowrap">{it ? <>{it.supplier_name ?? "no supplier"}<br />{it.price_per_base !== null ? `${unitMoney(it.price_per_base)}/${it.base_unit}` : "no price yet"}</>
+            <td className="small muted nowrap">{it ? <>{it.supplier_name ?? "no supplier"}<br />{it.price_per_base !== null ? `${unitMoney(it.price_per_base)}/${it.base_unit}` : "no price yet"}
+              {it.usable_pct !== null && Number(it.usable_pct) < 100 && <><br /><span title={c?.bought_qty_base ? `Buy about ${+Number(c.bought_qty_base).toFixed(3)} ${it.base_unit} to end up with this much` : undefined}>{+Number(it.usable_pct)}% usable</span></>}</>
               : sub ? `${money(sub.recipe_cost_per_portion ?? sub.cost_per_portion)}/${sub.yield_unit}` : ""}</td>
             <td><button className="icon-btn" aria-label="Remove" onClick={() => onChange(lines.filter((_, j) => j !== i))}><Icon name="x" size={16} /></button></td>
           </tr>

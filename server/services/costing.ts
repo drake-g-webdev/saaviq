@@ -6,6 +6,7 @@ export interface CostItem {
   custom_units: CustomUnit[]; supplier_id: number | null; supplier_name: string | null;
   price_per_base: number | null; price_source: string | null; price_source_id: number | null;
   price_date: string | null; price_supplier_name: string | null; product_per_base: number | null;
+  usable_pct: number | null;
 }
 export interface RecipeRow {
   id: number; name: string; kind: "menu" | "prep"; menu_section: string | null; menu_price: number | null;
@@ -29,6 +30,7 @@ export interface CostedLine extends LineRow {
   base_unit?: string; qty_base?: number | null; price_per_base?: number | null; supplier_name?: string | null;
   price_source?: string | null; price_source_id?: number | null; price_date?: string | null;
   fraction_of_batch?: number | null;
+  usable_pct?: number | null; bought_qty_base?: number | null;
 }
 
 const emptyTotals = (): Totals => ({ total: 0, food: 0, packaging: 0, supply: 0, issues: [], leaves: new Map() });
@@ -60,7 +62,7 @@ export async function loadCostContext(override?: CostOverride) {
     q<CostItem>(`
       SELECT i.id, i.name, i.kind, i.base_unit, i.custom_units, i.supplier_id, s.name AS supplier_name,
              p.price_per_base, p.source AS price_source, p.source_id AS price_source_id,
-             p.observed_at AS price_date, ps.name AS price_supplier_name, p.product_per_base
+             p.observed_at AS price_date, ps.name AS price_supplier_name, p.product_per_base, i.usable_pct
       FROM items i
       LEFT JOIN suppliers s ON s.id = i.supplier_id
       LEFT JOIN item_current_price p ON p.item_id = i.id
@@ -106,8 +108,11 @@ export async function loadCostContext(override?: CostOverride) {
       if (!qty) issue = "Enter a quantity";
       else if (qtyBase === null) issue = `Can't convert ${l.unit} to ${it.base_unit} — add a custom unit on the item`;
       else if (it.price_per_base === null) issue = "No price yet";
-      else cost = qtyBase * Number(it.price_per_base);
-      if (qtyBase !== null && qty) leaves.set(it.id, { item_id: it.id, qty_base: qtyBase, cost: cost ?? 0 });
+      // Recipe amounts are the usable (trimmed/peeled) amount; you have to buy more than that.
+      const usable = it.usable_pct ? Number(it.usable_pct) / 100 : 1;
+      const bought = qtyBase === null ? null : qtyBase / usable;
+      if (!issue && bought !== null) cost = bought * Number(it.price_per_base);
+      if (bought !== null && qty) leaves.set(it.id, { item_id: it.id, qty_base: bought, cost: cost ?? 0 });
       const c = cost ?? 0;
       return {
         ...l, leaves, name: it.name, kind: it.kind, cost, issue,
@@ -115,6 +120,7 @@ export async function loadCostContext(override?: CostOverride) {
         base_unit: it.base_unit, qty_base: qtyBase, price_per_base: it.price_per_base,
         supplier_name: it.price_supplier_name ?? it.supplier_name, price_source: it.price_source,
         price_source_id: it.price_source_id, price_date: it.price_date,
+        usable_pct: it.usable_pct === null ? null : Number(it.usable_pct), bought_qty_base: bought,
       };
     }
     const sub = recipeMap.get(l.sub_recipe_id!);
@@ -165,7 +171,8 @@ export async function loadCostContext(override?: CostOverride) {
         // part of the cost that is shipping (price_per_base already includes it)
         shipping: it.price_per_base !== null && it.product_per_base !== null
           ? lf.qty_base * scale * Math.max(0, Number(it.price_per_base) - Number(it.product_per_base)) : 0,
-        price_per_base: it.price_per_base, supplier_name: it.price_supplier_name ?? it.supplier_name,
+        price_per_base: it.price_per_base, usable_pct: it.usable_pct === null ? null : Number(it.usable_pct),
+        supplier_name: it.price_supplier_name ?? it.supplier_name,
         price_source: it.price_source, price_source_id: it.price_source_id, price_date: it.price_date,
       };
     }).sort((a, b) => b.cost - a.cost);

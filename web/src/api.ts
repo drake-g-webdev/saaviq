@@ -57,7 +57,7 @@ export interface Item {
   active: boolean; price_per_base: number | null; prev_price_per_base: number | null; price_date: string | null;
   price_source: string | null; used_in: number;
   ship_cost: number | null; ship_unit: string | null; product_per_base: number | null; price_shipping: number | null;
-  price_qty_base: number | null; shipping_estimated: boolean | null;
+  price_qty_base: number | null; shipping_estimated: boolean | null; usable_pct: number | null;
 }
 export interface RecipeSummary {
   id: number; name: string; kind: "menu" | "prep"; menu_section: string | null; description: string | null; tags: string[];

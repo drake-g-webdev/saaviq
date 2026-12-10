@@ -215,12 +215,12 @@ export default function RecipeEditor() {
           </div>
           <p className="muted small" style={{ marginTop: 0 }}>Every raw ingredient and packaging item{viewServing ? ` in one ${viewServing.name.toLowerCase()}` : isMenu ? " in one item" : ` in one ${f.yield_unit}`} — including what's inside sub-recipes — and where its current price came from.</p>
           <div className="table-wrap"><table className="t">
-            <thead><tr><th>Ingredient / packaging</th><th>Type</th><th className="right">Amount</th><th className="right">Cost</th><th className="right">Share</th><th>Supplier</th><th>Price & source</th></tr></thead>
+            <thead><tr><th>Ingredient / packaging</th><th>Type</th><th className="right">Amount bought</th><th className="right">Cost</th><th className="right">Share</th><th>Supplier</th><th>Price & source</th></tr></thead>
             <tbody>{sources.map((s: any) => (
               <tr key={s.item_id}>
                 <td><Link to={`/inventory/${s.item_id}`}>{s.name}</Link></td>
                 <td><KindBadge kind={s.kind} /></td>
-                <td className="right num nowrap">{qty(s.qty_base, 3)} {s.base_unit}</td>
+                <td className="right num nowrap">{qty(s.qty_base, 3)} {s.base_unit}{s.usable_pct !== null && s.usable_pct < 100 && <div className="muted small">{qty(s.usable_pct)}% usable</div>}</td>
                 <td className="right num">{money(s.cost)}{s.shipping >= 0.005 && <div className="muted small nowrap">incl. {money(s.shipping)} shipping</div>}</td>
                 <td className="right"><div className="row" style={{ justifyContent: "flex-end", gap: 6, flexWrap: "nowrap" }}>
                   <div className="bar-meter" style={{ width: 60 }}><span style={{ width: `${sourcesTotal ? (s.cost / sourcesTotal) * 100 : 0}%` }} /></div>

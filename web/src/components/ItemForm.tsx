@@ -7,7 +7,7 @@ import { unitMoney } from "../fmt";
 const blank = {
   name: "", kind: "ingredient", category: "", base_unit: "lb", custom_units: [] as { name: string; qty_in_base: number | string }[],
   supplier_id: "" as any, supplier_sku: "", order_unit: "", par_level: "" as any, on_hand: 0 as any, storage: "", notes: "", active: true,
-  ship_cost: "" as any, ship_unit: "",
+  ship_cost: "" as any, ship_unit: "", usable_pct: "" as any,
 };
 
 export function UnitSelect({ value, onChange, units }: { value: string; onChange: (u: string) => void; units?: string[] }) {
@@ -29,11 +29,11 @@ export default function ItemForm({ item, initial, onClose, onSaved }: {
   const [f, setF] = useState<typeof blank>(() => item ? {
     ...blank, ...item, supplier_id: item.supplier_id ?? "", supplier_sku: item.supplier_sku ?? "", order_unit: item.order_unit ?? "",
     par_level: item.par_level ?? "", storage: item.storage ?? "", notes: item.notes ?? "",
-    ship_cost: item.ship_cost ?? "", ship_unit: item.ship_unit ?? "",
+    ship_cost: item.ship_cost ?? "", ship_unit: item.ship_unit ?? "", usable_pct: item.usable_pct === null ? "" : Number(item.usable_pct),
   } as any : { ...blank, ...initial });
   const set = (k: keyof typeof blank, v: any) => setF((p) => ({ ...p, [k]: v }));
   const save = useAct(async () => {
-    const body = { ...f, custom_units: f.custom_units.filter((c) => c.name && Number(c.qty_in_base) > 0) };
+    const body = { ...f, usable_pct: f.kind === "ingredient" ? f.usable_pct : "", custom_units: f.custom_units.filter((c) => c.name && Number(c.qty_in_base) > 0) };
     return item ? api<Item>(`/items/${item.id}`, { method: "PUT", body }) : api<Item>("/items", { body });
   }, (it) => { onSaved?.(it); onClose(); });
 
@@ -41,6 +41,9 @@ export default function ItemForm({ item, initial, onClose, onSaved }: {
   const shipUnit = f.ship_unit || f.order_unit || f.base_unit;
   const shipPerUnitBase = toBase(1, shipUnit, f.base_unit, f.custom_units.filter((c) => c.name).map((c) => ({ name: c.name, qty_in_base: Number(c.qty_in_base) })));
   const shipPreview = f.ship_cost !== "" && Number(f.ship_cost) > 0 && shipPerUnitBase ? Number(f.ship_cost) / shipPerUnitBase : null;
+  const usable = f.usable_pct === "" ? null : Number(f.usable_pct);
+  const usableOk = usable !== null && usable > 0 && usable < 100;
+  const curPrice = item?.price_per_base ?? null;
 
   return (
     <Modal title={item ? `Edit ${item.name}` : "New inventory item"} onClose={onClose} wide footer={<>
@@ -78,6 +81,15 @@ export default function ItemForm({ item, initial, onClose, onSaved }: {
               <div style={{ maxWidth: 160 }}><UnitSelect value={shipUnit} onChange={(u) => set("ship_unit", u)} units={unitsForOrder} /></div>
             </div>
           </Field>
+          {f.kind === "ingredient" && <Field label="Usable %" className="wide"
+            hint={usable !== null && (usable <= 0 || usable > 100) ? "Enter a number from 1 to 100."
+              : usableOk ? `Recipes use the trimmed amount, so ${100 - usable!}% is counted as waste${curPrice !== null ? `: ${unitMoney(curPrice)}/${f.base_unit} bought = ${unitMoney(curPrice / (usable! / 100))}/${f.base_unit} usable` : ""}.`
+              : "What's left after trimming, thawing, peeling, etc. — e.g. brisket 85%, onions 80%. Leave blank for 100% (spices, milk)."}>
+            <div className="row" style={{ flexWrap: "nowrap" }}>
+              <input type="number" step="any" min="1" max="100" style={{ maxWidth: 120 }} placeholder="100" value={f.usable_pct} onChange={(e) => set("usable_pct", e.target.value)} />
+              <span className="small">%</span>
+            </div>
+          </Field>}
           <Field label="Storage"><input type="text" value={f.storage} placeholder="Walk-in, dry, freezer…" onChange={(e) => set("storage", e.target.value)} /></Field>
         </div>
 

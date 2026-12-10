@@ -23,6 +23,7 @@ const ItemBody = z.object({
   active: z.boolean().default(true),
   ship_cost: optNum,
   ship_unit: optStr,
+  usable_pct: z.preprocess((v) => (v === "" || v === undefined ? null : v), z.coerce.number().gt(0, "Usable % must be above 0").max(100, "Usable % can't be over 100").nullable()).default(null),
 });
 
 const LIST_SQL = `
@@ -93,10 +94,10 @@ r.post("/", h(async (req, res) => {
   const b = ItemBody.parse(req.body);
   validateUnits(b);
   const row = await one(`
-    INSERT INTO items(name,kind,category,base_unit,custom_units,supplier_id,supplier_sku,order_unit,par_level,on_hand,storage,notes,active,ship_cost,ship_unit)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING *`,
+    INSERT INTO items(name,kind,category,base_unit,custom_units,supplier_id,supplier_sku,order_unit,par_level,on_hand,storage,notes,active,ship_cost,ship_unit,usable_pct)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING *`,
     [b.name, b.kind, b.category, b.base_unit, JSON.stringify(b.custom_units), b.supplier_id, b.supplier_sku,
-     b.order_unit, b.par_level, b.on_hand, b.storage, b.notes, b.active, b.ship_cost, b.ship_unit]);
+     b.order_unit, b.par_level, b.on_hand, b.storage, b.notes, b.active, b.ship_cost, b.ship_unit, b.usable_pct === 100 ? null : b.usable_pct]);
   res.status(201).json(row);
 }));
 
@@ -105,10 +106,10 @@ r.put("/:id", h(async (req, res) => {
   validateUnits(b);
   const row = await one(`
     UPDATE items SET name=$2,kind=$3,category=$4,base_unit=$5,custom_units=$6,supplier_id=$7,supplier_sku=$8,
-      order_unit=$9,par_level=$10,on_hand=$11,storage=$12,notes=$13,active=$14,ship_cost=$15,ship_unit=$16
+      order_unit=$9,par_level=$10,on_hand=$11,storage=$12,notes=$13,active=$14,ship_cost=$15,ship_unit=$16,usable_pct=$17
     WHERE id=$1 RETURNING *`,
     [id(req), b.name, b.kind, b.category, b.base_unit, JSON.stringify(b.custom_units), b.supplier_id, b.supplier_sku,
-     b.order_unit, b.par_level, b.on_hand, b.storage, b.notes, b.active, b.ship_cost, b.ship_unit]);
+     b.order_unit, b.par_level, b.on_hand, b.storage, b.notes, b.active, b.ship_cost, b.ship_unit, b.usable_pct === 100 ? null : b.usable_pct]);
   if (!row) throw new HttpError(404, "Not found");
   await applyUsualShipping(row);
   res.json(row);

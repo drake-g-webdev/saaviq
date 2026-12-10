@@ -46,7 +46,9 @@ export default function ItemDetail() {
           <div className="value num">{unitMoney(item.price_per_base)}<span style={{ fontSize: 16 }}> /{item.base_unit}</span></div>
           <div className="delta">{shipPerBase > 0
             ? `${money(inShowUnit(item.product_per_base))} + ${money(inShowUnit(shipPerBase))} ${item.shipping_estimated ? "est. " : ""}shipping per ${showUnit.replace(/_/g, " ")}`
-            : perOrderUnit !== null ? `${money(perOrderUnit)} per ${item.order_unit}` : item.price_date ? `since ${date(item.price_date)}` : "No price recorded"}</div></div>
+            : perOrderUnit !== null ? `${money(perOrderUnit)} per ${item.order_unit}` : item.price_date ? `since ${date(item.price_date)}` : "No price recorded"}</div>
+          {item.usable_pct !== null && Number(item.usable_pct) < 100 && item.price_per_base !== null && <div className="delta">
+            {unitMoney(item.price_per_base / (Number(item.usable_pct) / 100))}/{item.base_unit} usable · {qty(Number(item.usable_pct))}% usable</div>}</div>
         <div className="card stat"><div className="label">On hand</div><div className="value num">{qty(item.on_hand)} <span style={{ fontSize: 16 }}>{item.base_unit}</span></div>
           <div className="delta">Par {item.par_level === null ? "not set" : `${qty(item.par_level)} ${item.base_unit}`}</div></div>
         <div className="card stat"><div className="label">Value on hand</div><div className="value num">{money((item.price_per_base ?? 0) * item.on_hand)}</div></div>
