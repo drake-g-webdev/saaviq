@@ -256,6 +256,10 @@ table.matrix td.cell .sub { display: block; font-size: 11.5px; color: var(--ink-
 .delivery:last-child { border-bottom: 0; }
 .delivery .ic { width: 44px; height: 44px; border-radius: 12px; border: 2px solid var(--black); display: grid; place-items: center; background: var(--orange); }
 .delivery .ic.order { background: var(--white); }
+.arrived-check { display: inline-flex; align-items: center; gap: 7px; padding: 5px 12px 5px 9px; border: 1.5px solid var(--line-2); border-radius: 999px; background: var(--white); color: var(--ink-2); font-size: 14px; cursor: pointer; white-space: nowrap; user-select: none; }
+.arrived-check:hover { border-color: var(--ink-3); color: var(--ink); }
+.arrived-check input { width: 16px; height: 16px; margin: 0; accent-color: var(--good); cursor: pointer; }
+.arrived-check.on { border-color: var(--good); background: var(--good-bg); color: var(--good); font-weight: 600; }
 .track-history { list-style: none; margin: 0 0 8px 56px; padding: 4px 0 8px 14px; border-left: 3px solid var(--orange); font-size: 13px; display: grid; gap: 4px; }
 .track-history li:first-child { font-weight: 600; }
 button.linkish { background: none; border: 0; padding: 0; font: inherit; color: inherit; text-decoration: underline; cursor: pointer; }

@@ -159,7 +159,10 @@ function PackageRow({ p, auto, refreshing, onEdit, onStatus, onRefresh }: {
       <div className="row" style={{ justifyContent: "flex-end" }}>
         <select value={p.status} className={`badge ${STATUS_BADGE[p.status]}`} style={{ width: "auto" }} aria-label="Status" onChange={(e) => onStatus(e.target.value)}>
           {STATUSES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
-        {p.status !== "delivered" && <button className="btn sm" onClick={() => onStatus("delivered")}><Icon name="check" size={14} /> Arrived</button>}
+        <label className={`arrived-check${p.status === "delivered" ? " on" : ""}`} title={p.status === "delivered" ? "Uncheck if it hasn't actually arrived" : "Check when it shows up"}>
+          <input type="checkbox" checked={p.status === "delivered"} onChange={(e) => onStatus(e.target.checked ? "delivered" : "in_transit")} />
+          {p.status === "delivered" ? "Arrived" : "Arrived?"}
+        </label>
         {tracked && p.status !== "delivered" && <button className="btn ghost sm" aria-label="Check with the carrier now" title="Check with the carrier now"
           disabled={refreshing} onClick={onRefresh}><Icon name="refresh" size={14} /></button>}
         <button className="btn ghost sm" onClick={onEdit}>Edit</button>
@@ -188,7 +191,7 @@ function OrderRow({ o }: { o: any }) {
           o.package_count ? `${o.package_count} tracked package${o.package_count === 1 ? "" : "s"}` : null].filter(Boolean).join(" · ")}</div>
       </div>
       <div className="row" style={{ justifyContent: "flex-end" }}>
-        <Link className="btn sm" to={`/orders/${o.id}?receive=1`}><Icon name="check" size={14} /> Receive</Link>
+        <Link className="btn secondary sm" to={`/orders/${o.id}?receive=1`}>Receive…</Link>
       </div>
     </div>
   );
