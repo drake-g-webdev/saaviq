@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, useAct, useGet, type Item, type RecipeSummary } from "../api";
 import { PageHead, Loading, Field, ErrorNote, KindBadge, CostPct, confirmDelete } from "../components/ui";
 import ItemForm, { UnitSelect } from "../components/ItemForm";
 import Icon from "../components/Icon";
 import { ComponentPicker, LinesTable, defaultUnit, matches, type Line } from "../components/Lines";
 import { money, pct, qty, unitMoney, date, SECTION_LABELS, SECTION_ORDER } from "../fmt";
+import { Modal } from "../components/ui";
+import { convertUnits, UNITS, UNIT_CODES } from "../../../shared/units";
 
 const SOURCE_LINK: Record<string, (id: number) => string> = { receipt: (id) => `/receipts/${id}`, order: (id) => `/orders/${id}` };
 const SOURCE_LABEL: Record<string, string> = { receipt: "receipt", order: "order", manual: "entered" };
@@ -20,7 +22,11 @@ function components(desc: string | null): string[] {
 export default function RecipeEditor() {
   const { id } = useParams();
   const nav = useNavigate();
-  const { data: r, isLoading } = useGet<any>(`/recipes/${id}`);
+  const { data: r, isLoading, refetch: refetchRecipe } = useGet<any>(`/recipes/${id}`);
+  const [params] = useSearchParams();
+  const fromId = Number(params.get("from")) || null;
+  const [newPrep, setNewPrep] = useState<string | null>(null);
+  const [bump, setBump] = useState(0);
   const items = useGet<Item[]>("/items");
   const recipes = useGet<RecipeSummary[]>("/recipes");
   const [f, setF] = useState<any>(null);
@@ -35,7 +41,8 @@ export default function RecipeEditor() {
   useEffect(() => {
     if (!r) return;
     setF({ name: r.name, kind: r.kind, menu_section: r.menu_section ?? "", description: r.description ?? "", tags: r.tags.join(", "),
-      menu_price: r.menu_price ?? "", yield_qty: String(r.yield_qty), yield_unit: r.yield_unit, instructions: r.instructions ?? "", sort_order: r.sort_order, active: r.active });
+      menu_price: r.menu_price ?? "", yield_qty: String(r.yield_qty), yield_unit: r.yield_unit, instructions: r.instructions ?? "", sort_order: r.sort_order, active: r.active,
+      piece_name: r.piece_name ?? "", piece_qty: r.piece_qty ?? "", piece_unit: r.piece_unit ?? "" });
     setLinesRaw(r.lines.map((l: any) => ({ item_id: l.item_id, sub_recipe_id: l.sub_recipe_id, qty: String(l.qty), unit: l.unit, note: l.note ?? "" })));
     setDirty(false);
     setPv(null);
@@ -47,11 +54,12 @@ export default function RecipeEditor() {
     const n = ++seq.current;
     const t = setTimeout(() => {
       api(`/recipes/${id}/preview`, { body: { menu_price: f.menu_price, yield_qty: f.yield_qty, yield_unit: f.yield_unit, kind: f.kind, menu_section: f.menu_section || null,
+        piece_name: f.piece_name, piece_qty: f.piece_qty, piece_unit: f.piece_unit,
         lines: lines.map((l) => ({ ...l, qty: Number(l.qty) || 0 })) } })
         .then((x) => { if (n === seq.current) setPv(x); }).catch(() => {});
     }, 350);
     return () => clearTimeout(t);
-  }, [f, lines, dirty, id]);
+  }, [f, lines, dirty, id, bump]);
 
   // Don't lose work when closing the tab with unsaved changes.
   useEffect(() => {
@@ -70,6 +78,8 @@ export default function RecipeEditor() {
   }), () => setDirty(false));
   const dup = useAct(() => api<{ id: number }>(`/recipes/${id}/duplicate`, { method: "POST" }), (x) => nav(`/recipes/${x.id}`));
   const del = useAct(() => api(`/recipes/${id}`, { method: "DELETE" }), () => nav("/recipes"));
+  // After a unit conversion is added to an item: refresh items and re-cost without losing unsaved edits.
+  const unitAdded = async () => { await items.refetch(); if (dirty) setBump((n) => n + 1); else await refetchRecipe(); };
 
   if (isLoading || !r || !f) return <Loading />;
   const c = dirty && pv ? pv : r; // the costing currently on screen
@@ -95,14 +105,29 @@ export default function RecipeEditor() {
   const sourcesTotal = sources.reduce((a, s) => a + s.cost, 0);
   const sourcesShipping = sources.reduce((a, s) => a + (s.shipping ?? 0), 0);
   const sectionLabel = SECTION_LABELS[f.menu_section] ?? "Menu item";
+  const fromRecipe = fromId ? recipeMap.get(fromId) : undefined;
+  // What the ingredients weigh (or measure) altogether, in the batch's yield unit: a guide for setting the yield.
+  const yieldDim = UNITS[f.yield_unit]?.dim;
+  const inputsInYield = !isMenu && yieldDim && yieldDim !== "count"
+    ? (c.lines ?? []).reduce((sum: number | null, l: any) => {
+      if (sum === null || l.qty_base == null || !l.base_unit) return sum;
+      const v = convertUnits(Number(l.qty_base), l.base_unit, f.yield_unit);
+      return v === null ? sum : sum + v;
+    }, 0) : null;
+  const pieceOk = Number(f.piece_qty) > 0 && !!f.piece_unit;
+  const piecesPerBatch = pieceOk ? (() => {
+    const one = convertUnits(Number(f.piece_qty), f.piece_unit, f.yield_unit);
+    return one ? Number(f.yield_qty) / one : yieldDim === "count" ? Number(f.yield_qty) : null;
+  })() : null;
 
   return (
     <div className="stack">
       <div>
-        <Link className="crumb no-print" to="/recipes"><Icon name="back" size={14} /> Menu & recipe costs</Link>
+        {fromRecipe ? <Link className="crumb no-print" to={`/recipes/${fromRecipe.id}`}><Icon name="back" size={14} /> Back to {fromRecipe.name}</Link>
+          : <Link className="crumb no-print" to="/recipes"><Icon name="back" size={14} /> Menu & recipe costs</Link>}
         <PageHead title={f.name || "Recipe"} sub={isMenu
           ? <>{sectionLabel}{f.description ? ` — ${f.description}` : ""}</>
-          : <>Prep recipe · makes {qty(Number(f.yield_qty))} {f.yield_unit}{r.used_in.length ? ` · used in ${r.used_in.length} recipe${r.used_in.length > 1 ? "s" : ""}` : ""}</>}>
+          : <>Prep recipe · makes {qty(Number(f.yield_qty))} {f.yield_unit.replace(/_/g, " ")}{pieceOk && piecesPerBatch ? ` (${qty(piecesPerBatch, 1)} ${f.piece_name || "piece"}s of ${qty(Number(f.piece_qty))} ${f.piece_unit})` : ""}{r.used_in.length ? ` · used in ${r.used_in.length} recipe${r.used_in.length > 1 ? "s" : ""}` : ""}</>}>
           <button className="btn secondary" onClick={() => window.print()}><Icon name="print" size={16} /> Print</button>
           <button className="btn" disabled={!dirty || save.isPending} onClick={() => save.mutate(undefined)}>{save.isPending ? "Saving…" : dirty ? "Save changes" : <><Icon name="check" size={16} /> Saved</>}</button>
         </PageHead>
@@ -112,8 +137,8 @@ export default function RecipeEditor() {
       {/* Cost summary — updates live while editing */}
       <div className="grid g4">
         <div className="card stat hero">
-          <div className="label">{isMenu ? `Cost · ${c.headline_serving ?? "per item"}` : `Cost per ${f.yield_unit}`}</div>
-          <div className="value num">{money(c.cost_per_portion)}</div>
+          <div className="label">{isMenu ? `Cost · ${c.headline_serving ?? "per item"}` : pieceOk && piecesPerBatch ? `Cost per ${f.piece_name || "piece"}` : `Cost per ${f.yield_unit.replace(/_/g, " ")}`}</div>
+          <div className="value num">{money(!isMenu && pieceOk && piecesPerBatch ? c.total_cost / piecesPerBatch : c.cost_per_portion)}</div>
           <div className="delta">{isMenu ? (c.cost_pct !== null ? <>{pct(c.cost_pct)} of the {money(c.headline_price)} price</> : "Set a price to see cost %") : `${money(c.total_cost)} per batch`}</div>
         </div>
         <div className="card stat"><div className="label">Food</div><div className="value num">{money(c.food_cost_per_portion)}</div></div>
@@ -171,7 +196,11 @@ export default function RecipeEditor() {
       <div className="card">
         <div className="card-head"><h3>{isMenu ? "Recipe (one item)" : "Recipe (one batch)"}</h3><button className="btn sm" onClick={() => setAdding("")}><Icon name="plus" size={14} /> Add component</button></div>
         {lines.length === 0 ? <p className="muted">No components yet. Start with the chips above or <button className="btn ghost sm" onClick={() => setAdding("")}>search everything</button>.</p>
-          : <LinesTable lines={lines} onChange={setLines} items={itemMap} recipes={recipeMap} costed={c.lines} />}
+          : <LinesTable lines={lines} onChange={setLines} items={itemMap} recipes={recipeMap} costed={c.lines} onUnitAdded={unitAdded} />}
+        {inputsInYield !== null && inputsInYield > 0 && (
+          <p className="muted small" style={{ marginBottom: 0 }}>Ingredients add up to <b>{qty(inputsInYield, 2)} {f.yield_unit.replace(/_/g, " ")}</b>.
+            {Math.abs(inputsInYield - Number(f.yield_qty)) > 0.005 * inputsInYield && <> The batch is set to make {qty(Number(f.yield_qty))} {f.yield_unit.replace(/_/g, " ")}: set it to what the finished batch actually weighs after trimming and cooking. <button className="linkish" onClick={() => set("yield_qty", String(Math.round(inputsInYield * 100) / 100))}>Use {qty(inputsInYield, 2)}</button></>}</p>
+        )}
       </div>
 
       {/* Sources: every raw ingredient & packaging item, flattened through sub-recipes */}
@@ -220,6 +249,16 @@ export default function RecipeEditor() {
           <Field label={isMenu ? "Recipe makes" : "Batch yield"} hint={isMenu ? (f.menu_section === "ice_cream" ? "e.g. 1 qt per batch of base" : "Leave at 1 each if the recipe is written per item") : "How much one batch makes"}>
             <input type="number" step="any" value={f.yield_qty} onChange={(e) => set("yield_qty", e.target.value)} /></Field>
           <Field label="Yield unit"><UnitSelect value={f.yield_unit} onChange={(u) => set("yield_unit", u)} /></Field>
+          {!isMenu && <Field label="Piece size (optional)" className="wide"
+            hint={pieceOk ? `Menu items can use this as "1 ${f.piece_name || "piece"}" or by weight.${piecesPerBatch ? ` One batch makes about ${qty(piecesPerBatch, 1)}.` : ""}` : "For things portioned into pieces, like patties or cookies: lets menu items use \"1 patty\" or a weight."}>
+            <div className="row" style={{ flexWrap: "nowrap" }}>
+              <span className="small">1</span>
+              <input type="text" value={f.piece_name} placeholder="patty" onChange={(e) => set("piece_name", e.target.value)} style={{ maxWidth: 120 }} aria-label="Piece name" />
+              <span className="small">=</span>
+              <input type="number" step="any" min="0" value={f.piece_qty} placeholder="4" onChange={(e) => set("piece_qty", e.target.value)} style={{ maxWidth: 90 }} aria-label="Piece size" />
+              <div style={{ maxWidth: 110 }}><UnitSelect value={f.piece_unit} onChange={(u) => set("piece_unit", u)} units={UNIT_CODES.filter((u) => UNITS[u].dim !== "count")} /></div>
+            </div>
+          </Field>}
           {isMenu && <Field label="Tags (comma separated)"><input type="text" value={f.tags} onChange={(e) => set("tags", e.target.value)} placeholder="Dairy free, Sorbet" /></Field>}
           <Field label={isMenu ? "Menu description" : "Description"} className="wide"><textarea value={f.description} onChange={(e) => set("description", e.target.value)} /></Field>
           <Field label="Method / build notes" className="wide"><textarea value={f.instructions} onChange={(e) => set("instructions", e.target.value)} style={{ minHeight: 120 }} /></Field>
@@ -237,15 +276,94 @@ export default function RecipeEditor() {
         <ComponentPicker initial={adding} items={items.data ?? []} recipes={(recipes.data ?? []).filter((x) => x.id !== r.id)} allowMenu={isMenu}
           onPick={addComponent} onClose={() => setAdding(null)}
           onCreateItem={(name, kind) => { setAdding(null); setNewItem({ name, kind }); }}
-          onCreatePrep={async (name) => {
-            const x = await api<{ id: number }>("/recipes", { body: { name, kind: "prep", yield_qty: 1, yield_unit: "qt" } });
-            await recipes.refetch();
-            setLines([...lines, { item_id: null, sub_recipe_id: x.id, qty: "", unit: "qt", note: "" }]);
-            setAdding(null);
-          }} />
+          onCreatePrep={async (name) => { setAdding(null); setNewPrep(name); }} />
       )}
+      {newPrep !== null && <NewPrepModal name={newPrep} parentName={f.name} onClose={() => setNewPrep(null)}
+        onCreate={async (p) => {
+          // Make the prep recipe, add it here and save this recipe, then open the new one to fill in.
+          const x = await api<{ id: number }>("/recipes", { body: { name: p.name, kind: "prep", ...p.yield, ...p.piece } });
+          const unit = p.piece.piece_qty ? p.piece.piece_name || "piece" : p.yield.yield_unit;
+          const next = [...lines.filter((l) => Number(l.qty) > 0), { item_id: null, sub_recipe_id: x.id, qty: String(p.use), unit, note: "" }];
+          await api(`/recipes/${id}`, { method: "PUT", body: { ...f, tags: String(f.tags).split(",").map((t: string) => t.trim()).filter(Boolean),
+            lines: next.map((l) => ({ ...l, qty: Number(l.qty) })) } });
+          setDirty(false);
+          await recipes.refetch();
+          nav(`/recipes/${x.id}?from=${id}`);
+        }} />}
       {newItem && <ItemForm initial={{ name: newItem.name, kind: newItem.kind } as any} onClose={() => setNewItem(null)}
         onSaved={async (it) => { await items.refetch(); setLines([...lines, { item_id: it.id, sub_recipe_id: null, qty: "", unit: it.base_unit, note: "" }]); }} />}
     </div>
+  );
+}
+
+/** Name a new prep recipe (e.g. "Beef patty"), say how it's measured, and how much this recipe uses. */
+function NewPrepModal({ name, parentName, onClose, onCreate }: {
+  name: string; parentName: string; onClose: () => void;
+  onCreate: (p: { name: string; use: number; yield: { yield_qty: number; yield_unit: string }; piece: { piece_name: string | null; piece_qty: number | null; piece_unit: string | null } }) => Promise<void>;
+}) {
+  const [n, setN] = useState(name);
+  const [mode, setMode] = useState<"piece" | "batch">("piece");
+  const [pieceName, setPieceName] = useState(name.toLowerCase().includes("patty") ? "patty" : "piece");
+  const [pieceQty, setPieceQty] = useState("");
+  const [pieceUnit, setPieceUnit] = useState("oz");
+  const [yq, setYq] = useState("1");
+  const [yu, setYu] = useState("qt");
+  const [use, setUse] = useState("1");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const ok = !!n.trim() && Number(use) > 0 && (mode === "piece" ? Number(pieceQty) > 0 : Number(yq) > 0);
+  const go = async () => {
+    setBusy(true); setErr(null);
+    try {
+      await onCreate(mode === "piece"
+        // Written for one piece: the recipe makes 1 piece; ingredients are entered per piece
+        ? { name: n.trim(), use: Number(use), yield: { yield_qty: Number(pieceQty), yield_unit: pieceUnit }, piece: { piece_name: pieceName.trim() || "piece", piece_qty: Number(pieceQty), piece_unit: pieceUnit } }
+        : { name: n.trim(), use: Number(use), yield: { yield_qty: Number(yq), yield_unit: yu }, piece: { piece_name: null, piece_qty: null, piece_unit: null } });
+    } catch (e: any) { setErr(e.message); setBusy(false); }
+  };
+  return (
+    <Modal title="New prep recipe" onClose={onClose} footer={<>
+      <button className="btn secondary" onClick={onClose}>Cancel</button>
+      <button className="btn" disabled={!ok || busy} onClick={go}>{busy ? "Creating…" : "Create & fill it in"}</button></>}>
+      <div className="stack">
+        <Field label="Name"><input type="text" value={n} onChange={(e) => setN(e.target.value)} autoFocus /></Field>
+        <div className="row" style={{ gap: 16 }}>
+          <label className="field inline"><input type="radio" checked={mode === "piece"} onChange={() => setMode("piece")} /> Portioned into pieces (patties, cookies, buns)</label>
+          <label className="field inline"><input type="radio" checked={mode === "batch"} onChange={() => setMode("batch")} /> Made by the batch (sauces, pickles, slop)</label>
+        </div>
+        {mode === "piece" ? <>
+          <Field label="Each piece" hint="On the next screen, enter the ingredients for one piece, or for a whole batch and set how much the batch makes. Either way the cost per piece works out.">
+            <div className="row" style={{ flexWrap: "nowrap" }}>
+              <span className="small">1</span>
+              <input type="text" value={pieceName} onChange={(e) => setPieceName(e.target.value)} style={{ maxWidth: 120 }} aria-label="Piece name" />
+              <span className="small">=</span>
+              <input type="number" step="any" min="0" value={pieceQty} placeholder="4" onChange={(e) => setPieceQty(e.target.value)} style={{ maxWidth: 90 }} aria-label="Piece size" />
+              <div style={{ maxWidth: 110 }}><UnitSelect value={pieceUnit} onChange={setPieceUnit} units={UNIT_CODES.filter((u) => UNITS[u].dim !== "count")} /></div>
+            </div>
+          </Field>
+          <Field label={`How many go in one ${parentName}?`}>
+            <div className="row" style={{ flexWrap: "nowrap" }}>
+              <input type="number" step="any" min="0" value={use} onChange={(e) => setUse(e.target.value)} style={{ maxWidth: 90 }} />
+              <span className="small">{pieceName || "piece"}{Number(use) === 1 ? "" : "s"}</span>
+            </div>
+          </Field>
+        </> : <>
+          <Field label="One batch makes">
+            <div className="row" style={{ flexWrap: "nowrap" }}>
+              <input type="number" step="any" min="0" value={yq} onChange={(e) => setYq(e.target.value)} style={{ maxWidth: 90 }} />
+              <div style={{ maxWidth: 110 }}><UnitSelect value={yu} onChange={setYu} /></div>
+            </div>
+          </Field>
+          <Field label={`How much goes in one ${parentName}?`}>
+            <div className="row" style={{ flexWrap: "nowrap" }}>
+              <input type="number" step="any" min="0" value={use} onChange={(e) => setUse(e.target.value)} style={{ maxWidth: 90 }} />
+              <span className="small">{yu.replace(/_/g, " ")}</span>
+            </div>
+          </Field>
+        </>}
+        <p className="muted small" style={{ margin: 0 }}>{parentName} is saved with it, then the new recipe opens so you can add its ingredients. A link at the top brings you back.</p>
+        {err && <ErrorNote error={{ message: err } as any} />}
+      </div>
+    </Modal>
   );
 }

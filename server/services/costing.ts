@@ -1,5 +1,5 @@
 import { q } from "../db.js";
-import { toBase, UNITS, type CustomUnit } from "../../shared/units.js";
+import { toBase, toRecipeYield, UNITS, type CustomUnit } from "../../shared/units.js";
 
 export interface CostItem {
   id: number; name: string; kind: "ingredient" | "packaging" | "supply"; base_unit: string;
@@ -10,6 +10,7 @@ export interface CostItem {
 export interface RecipeRow {
   id: number; name: string; kind: "menu" | "prep"; menu_section: string | null; menu_price: number | null;
   yield_qty: number; yield_unit: string;
+  piece_name?: string | null; piece_qty?: number | null; piece_unit?: string | null;
 }
 export interface LineRow {
   id?: number; recipe_id?: number; item_id: number | null; sub_recipe_id: number | null;
@@ -46,11 +47,7 @@ function addLeaves(into: Map<number, Leaf>, from: Map<number, Leaf>, scale = 1) 
 /** Convert qty/unit into a fraction of a recipe's batch (null when the units don't line up). */
 function fractionOf(r: RecipeRow, qty: number, unit: string): number | null {
   if (unit === "batch") return qty;
-  let inYield: number | null = null;
-  if (unit === r.yield_unit) inYield = qty;
-  else if (UNITS[unit] && UNITS[r.yield_unit] && UNITS[unit].dim === UNITS[r.yield_unit].dim) {
-    inYield = (qty * UNITS[unit].factor) / UNITS[r.yield_unit].factor;
-  }
+  const inYield = toRecipeYield(qty, unit, r.yield_unit, r);
   if (inYield === null || !Number(r.yield_qty)) return null;
   return inYield / Number(r.yield_qty);
 }
@@ -68,7 +65,7 @@ export async function loadCostContext(override?: CostOverride) {
       LEFT JOIN suppliers s ON s.id = i.supplier_id
       LEFT JOIN item_current_price p ON p.item_id = i.id
       LEFT JOIN suppliers ps ON ps.id = p.supplier_id`),
-    q<RecipeRow>(`SELECT id, name, kind, menu_section, menu_price, yield_qty, yield_unit FROM recipes`),
+    q<RecipeRow>(`SELECT id, name, kind, menu_section, menu_price, yield_qty, yield_unit, piece_name, piece_qty, piece_unit FROM recipes`),
     q<LineRow>(`SELECT * FROM recipe_lines ORDER BY recipe_id, sort_order, id`),
     q<ServingRow>(`SELECT * FROM menu_servings ORDER BY menu_section, sort_order, id`),
     q<LineRow & { serving_id: number }>(`SELECT * FROM menu_serving_lines ORDER BY serving_id, sort_order, id`),

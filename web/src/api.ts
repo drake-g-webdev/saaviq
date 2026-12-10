@@ -62,6 +62,7 @@ export interface Item {
 export interface RecipeSummary {
   id: number; name: string; kind: "menu" | "prep"; menu_section: string | null; description: string | null; tags: string[];
   menu_price: number | null; yield_qty: number; yield_unit: string; active: boolean; sort_order: number; used_in: number;
+  piece_name: string | null; piece_qty: number | null; piece_unit: string | null;
   total_cost: number; food_cost: number; packaging_cost: number; cost_per_portion: number;
   food_cost_per_portion: number; packaging_cost_per_portion: number;
   cost_pct: number | null; margin: number | null; issue_count: number; line_count: number;

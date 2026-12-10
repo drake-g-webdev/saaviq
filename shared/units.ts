@@ -74,3 +74,49 @@ export function compatibleUnits(baseUnit: string, customUnits: CustomUnit[] = []
 
 export const ITEM_KINDS = ["ingredient", "packaging", "supply"] as const;
 export type ItemKind = (typeof ITEM_KINDS)[number];
+
+/** A prep recipe's piece size, e.g. "1 patty = 4 oz", so it can be used by the piece or by weight. */
+export interface PieceSize { piece_name?: string | null; piece_qty?: number | string | null; piece_unit?: string | null }
+
+/** Convert between two standard units of the same kind (null if they don't convert). */
+export function convertUnits(qty: number, from: string, to: string): number | null {
+  if (from === to) return qty;
+  const a = UNITS[from], b = UNITS[to];
+  return a && b && a.dim === b.dim ? (qty * a.factor) / b.factor : null;
+}
+
+/**
+ * How much of a recipe's yield unit `qty unit` is. Uses the recipe's piece size when the units
+ * don't line up directly: "1 patty" from a batch made by the pound, or "4 oz" of a recipe that makes patties.
+ */
+export function toRecipeYield(qty: number, unit: string, yieldUnit: string, piece?: PieceSize | null): number | null {
+  const direct = convertUnits(qty, unit, yieldUnit);
+  if (direct !== null) return direct;
+  const pq = Number(piece?.piece_qty);
+  const pu = piece?.piece_unit ?? "";
+  if (!piece || !(pq > 0) || !pu) return null;
+  const name = (piece.piece_name || "piece").toLowerCase();
+  let pieces: number | null = null;
+  if (unit.toLowerCase() === name || unit === "piece") pieces = qty;
+  else {
+    const inPieceUnit = convertUnits(qty, unit, pu);
+    if (inPieceUnit !== null) pieces = inPieceUnit / pq;
+  }
+  if (pieces === null) return null;
+  const viaSize = convertUnits(pieces * pq, pu, yieldUnit);
+  if (viaSize !== null) return viaSize;
+  // A recipe counted in "each" makes one piece per each
+  return UNITS[yieldUnit]?.dim === "count" ? convertUnits(pieces, "each", yieldUnit) : null;
+}
+
+/** Units a recipe can be used in: its yield unit's kind, its piece name and the piece's unit kind. */
+export function recipeUnits(yieldUnit: string, piece?: PieceSize | null): string[] {
+  const kinds = new Set<string>();
+  if (UNITS[yieldUnit]) kinds.add(UNITS[yieldUnit].dim);
+  const hasPiece = !!piece && Number(piece.piece_qty) > 0 && !!piece.piece_unit;
+  if (hasPiece && UNITS[piece!.piece_unit!]) kinds.add(UNITS[piece!.piece_unit!].dim);
+  const std = UNIT_CODES.filter((u) => kinds.has(UNITS[u].dim));
+  const out = std.length ? std : [yieldUnit];
+  if (hasPiece) out.unshift(piece!.piece_name || "piece");
+  return [...out, "batch"];
+}

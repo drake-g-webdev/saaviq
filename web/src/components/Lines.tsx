@@ -4,7 +4,8 @@ import type { Item, RecipeSummary } from "../api";
 import { Modal, KindBadge } from "./ui";
 import { UnitSelect } from "./ItemForm";
 import Icon from "./Icon";
-import { compatibleUnits, UNITS, UNIT_CODES } from "../../../shared/units";
+import { compatibleUnits, recipeUnits } from "../../../shared/units";
+import { api } from "../api";
 import { money, unitMoney } from "../fmt";
 
 export interface Line { item_id: number | null; sub_recipe_id: number | null; qty: string; unit: string; note: string }
@@ -20,20 +21,52 @@ export function matches(component: string, name: string) {
 
 export function unitsForSub(r: RecipeSummary | undefined) {
   if (!r) return ["batch"];
-  const dim = UNITS[r.yield_unit]?.dim;
-  const std = dim ? UNIT_CODES.filter((u) => UNITS[u].dim === dim) : [r.yield_unit];
-  return [...std, "batch"];
+  return recipeUnits(r.yield_unit, r);
 }
 
 export function defaultUnit(c: { item_id?: number; sub_recipe_id?: number }, items: Map<number, Item>, recipes: Map<number, RecipeSummary>) {
   if (c.item_id) return items.get(c.item_id)?.base_unit ?? "each";
-  return recipes.get(c.sub_recipe_id!)?.yield_unit ?? "batch";
+  const r = recipes.get(c.sub_recipe_id!);
+  return r?.piece_qty && r.piece_unit ? r.piece_name || "piece" : r?.yield_unit ?? "batch";
+}
+
+/**
+ * "1 tbsp = __ oz": teach an item how a kitchen measure converts to the unit it's priced in,
+ * right from the recipe line (e.g. spices bought by weight but measured by the spoon).
+ */
+function UnitFix({ item, unit, onDone }: { item: Item; unit: string; onDone?: () => void }) {
+  const [v, setV] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const base = item.base_unit.replace(/_/g, " ");
+  const save = async () => {
+    setBusy(true); setErr(null);
+    try {
+      await api(`/items/${item.id}`, { method: "PUT", body: { ...item, custom_units: [...item.custom_units.filter((c) => c.name !== unit), { name: unit, qty_in_base: Number(v) }] } });
+      onDone?.();
+    } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
+  };
+  return (
+    <div className="small" style={{ marginTop: 4, textAlign: "right" }}>
+      <div className="muted" style={{ whiteSpace: "normal" }}>{item.name} is priced per {base}. How much is 1 {unit.replace(/_/g, " ")}?</div>
+      <div className="row" style={{ justifyContent: "flex-end", gap: 4, flexWrap: "nowrap", marginTop: 2 }}>
+        <span className="nowrap">1 {unit.replace(/_/g, " ")} =</span>
+        <input type="number" step="any" min="0" value={v} onChange={(e) => setV(e.target.value)} style={{ width: 70 }} aria-label={`${base} per ${unit}`}
+          title="Weigh one level spoonful on the kitchen scale once" />
+        <span>{base}</span>
+        <button className="btn sm secondary" disabled={!(Number(v) > 0) || busy} onClick={save}>Save</button>
+      </div>
+      {err && <div style={{ color: "var(--bad)" }}>{err}</div>}
+    </div>
+  );
 }
 
 /** Editable list of recipe components. `costed` holds the server's costing for the same rows (by index). */
-export function LinesTable({ lines, onChange, items, recipes, costed, showNote = true }: {
+export function LinesTable({ lines, onChange, items, recipes, costed, showNote = true, onUnitAdded }: {
   lines: Line[]; onChange: (ls: Line[]) => void; items: Map<number, Item>; recipes: Map<number, RecipeSummary>;
   costed?: any[] | null; showNote?: boolean;
+  /** Called after a unit conversion was added to an item from a line (so costs can refresh). */
+  onUnitAdded?: () => void;
 }) {
   const setLine = (i: number, patch: Partial<Line>) => onChange(lines.map((l, j) => (j === i ? { ...l, ...patch } : l)));
   return (
@@ -53,7 +86,8 @@ export function LinesTable({ lines, onChange, items, recipes, costed, showNote =
             {showNote && <td><input type="text" value={l.note} onChange={(e) => setLine(i, { note: e.target.value })} placeholder="sliced, toasted…" /></td>}
             <td className="right num nowrap">{!c ? <span className="muted">…</span> : c.issue
               ? <span className="badge warn" title={c.issue}><Icon name="alert" size={12} /> {c.cost === null ? "?" : money(c.cost)}</span> : money(c.cost)}
-              {c?.issue && <div className="small" style={{ color: "var(--warn)", whiteSpace: "normal", maxWidth: 190, textAlign: "right" }}>{c.issue}</div>}</td>
+              {c?.issue && !(it && c.cost === null && /^Can't convert/.test(c.issue)) && <div className="small" style={{ color: "var(--warn)", whiteSpace: "normal", maxWidth: 190, textAlign: "right" }}>{c.issue}</div>}
+              {it && c?.cost === null && /^Can't convert/.test(c.issue ?? "") && <UnitFix item={it} unit={l.unit} onDone={onUnitAdded} />}</td>
             <td className="small muted nowrap">{it ? <>{it.supplier_name ?? "no supplier"}<br />{it.price_per_base !== null ? `${unitMoney(it.price_per_base)}/${it.base_unit}` : "no price yet"}</>
               : sub ? `${money(sub.recipe_cost_per_portion ?? sub.cost_per_portion)}/${sub.yield_unit}` : ""}</td>
             <td><button className="icon-btn" aria-label="Remove" onClick={() => onChange(lines.filter((_, j) => j !== i))}><Icon name="x" size={16} /></button></td>

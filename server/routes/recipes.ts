@@ -86,6 +86,7 @@ const PreviewBody = z.object({
   yield_unit: z.string().default("each"),
   kind: z.enum(["menu", "prep"]).optional(),
   menu_section: optStr.optional(),
+  piece_name: optStr.optional(), piece_qty: optNum.optional(), piece_unit: optStr.optional(),
   lines: z.array(z.object({ item_id: optNum, sub_recipe_id: optNum, qty: z.coerce.number().default(0), unit: z.string().default("each"), note: optStr.optional() })),
 });
 r.post("/:id/preview", h(async (req, res) => {
@@ -96,6 +97,7 @@ r.post("/:id/preview", h(async (req, res) => {
     recipe: {
       menu_price: b.menu_price, yield_qty: b.yield_qty > 0 ? b.yield_qty : 1, yield_unit: b.yield_unit,
       ...(b.kind ? { kind: b.kind } : {}), ...(b.menu_section !== undefined ? { menu_section: b.menu_section } : {}),
+      piece_name: b.piece_name ?? null, piece_qty: b.piece_qty ?? null, piece_unit: b.piece_unit ?? null,
     },
     lines: b.lines.filter((l) => l.item_id || l.sub_recipe_id).map((l) => ({ ...l, item_id: l.item_id ?? null, sub_recipe_id: l.sub_recipe_id ?? null })),
   });
@@ -121,6 +123,9 @@ const Body = z.object({
   menu_price: optNum,
   yield_qty: z.coerce.number().positive().default(1),
   yield_unit: z.string().min(1).default("each"),
+  piece_name: optStr.optional().default(null),
+  piece_qty: optNum.optional().default(null),
+  piece_unit: optStr.optional().default(null),
   instructions: optStr,
   sort_order: z.coerce.number().int().default(0),
   active: z.boolean().default(true),
@@ -143,15 +148,17 @@ async function wouldCycle(c: any, recipeId: number, subIds: number[]): Promise<b
 }
 
 async function save(c: any, recipeId: number | null, b: z.infer<typeof Body>) {
-  const vals = [b.name, b.kind, b.menu_section, b.description, b.tags, b.menu_price, b.yield_qty, b.yield_unit, b.instructions, b.sort_order, b.active];
+  // A piece size needs all three parts; "1 patty = 4 oz"
+  const piece = b.piece_qty && b.piece_qty > 0 && b.piece_unit ? [b.piece_name?.trim() || "piece", b.piece_qty, b.piece_unit] : [null, null, null];
+  const vals = [b.name, b.kind, b.menu_section, b.description, b.tags, b.menu_price, b.yield_qty, b.yield_unit, b.instructions, b.sort_order, b.active, ...piece];
   let rid = recipeId;
   if (rid === null) {
-    const { rows: [row] } = await c.query(`INSERT INTO recipes(name,kind,menu_section,description,tags,menu_price,yield_qty,yield_unit,instructions,sort_order,active)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`, vals);
+    const { rows: [row] } = await c.query(`INSERT INTO recipes(name,kind,menu_section,description,tags,menu_price,yield_qty,yield_unit,instructions,sort_order,active,piece_name,piece_qty,piece_unit)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`, vals);
     rid = row.id as number;
   } else {
     const { rowCount } = await c.query(`UPDATE recipes SET name=$2,kind=$3,menu_section=$4,description=$5,tags=$6,menu_price=$7,yield_qty=$8,
-      yield_unit=$9,instructions=$10,sort_order=$11,active=$12,updated_at=now() WHERE id=$1`, [rid, ...vals]);
+      yield_unit=$9,instructions=$10,sort_order=$11,active=$12,piece_name=$13,piece_qty=$14,piece_unit=$15,updated_at=now() WHERE id=$1`, [rid, ...vals]);
     if (!rowCount) throw new HttpError(404, "Not found");
   }
   if (b.lines) {
@@ -183,8 +190,8 @@ r.post("/:id/duplicate", h(async (req, res) => {
   const src = await one("SELECT * FROM recipes WHERE id=$1", [id(req)]);
   if (!src) throw new HttpError(404, "Not found");
   const newId = await tx(async (c) => {
-    const { rows: [row] } = await c.query(`INSERT INTO recipes(name,kind,menu_section,description,tags,menu_price,yield_qty,yield_unit,instructions,sort_order,active)
-      SELECT name || ' (copy)',kind,menu_section,description,tags,menu_price,yield_qty,yield_unit,instructions,sort_order,active FROM recipes WHERE id=$1 RETURNING id`, [src.id]);
+    const { rows: [row] } = await c.query(`INSERT INTO recipes(name,kind,menu_section,description,tags,menu_price,yield_qty,yield_unit,instructions,sort_order,active,piece_name,piece_qty,piece_unit)
+      SELECT name || ' (copy)',kind,menu_section,description,tags,menu_price,yield_qty,yield_unit,instructions,sort_order,active,piece_name,piece_qty,piece_unit FROM recipes WHERE id=$1 RETURNING id`, [src.id]);
     await c.query(`INSERT INTO recipe_lines(recipe_id,item_id,sub_recipe_id,qty,unit,note,sort_order)
       SELECT $2,item_id,sub_recipe_id,qty,unit,note,sort_order FROM recipe_lines WHERE recipe_id=$1`, [src.id, row.id]);
     return row.id;
