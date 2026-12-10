@@ -7,7 +7,7 @@ import { addDaysISO, date, dateTime, money, shortDate, todayISO } from "../fmt";
 
 const CARRIERS = ["", "USPS", "UPS", "FedEx", "DHL", "Amazon", "OnTrac", "Carlile", "Lynden", "Alaska Air Cargo", "Other"];
 /** Freight forwarders tracked by hand through their own portal. */
-const FREIGHT = new Set(["Carlile", "Lynden", "Alaska Air Cargo"]);
+const FREIGHT = new Set(["Carlile", "Lynden", "Alaska Air Cargo", "Amazon"]);
 const STATUSES = [["ordered", "Ordered"], ["in_transit", "In transit"], ["out_for_delivery", "Out for delivery"], ["delivered", "Delivered"], ["exception", "Problem"]] as const;
 const STATUS_BADGE: Record<string, string> = { ordered: "", in_transit: "info", out_for_delivery: "orange", delivered: "good", exception: "bad" };
 
@@ -16,6 +16,7 @@ export function PackageForm({ pkg, initial, onClose }: { pkg?: any; initial?: an
     ? Object.fromEntries(Object.entries(pkg).map(([k, v]) => [k, v ?? ""]))
     : { description: "", vendor: "", carrier: "", tracking_number: "", tracking_link: "", order_id: "", status: "ordered", ordered_at: todayISO(), expected_date: "", delivered_at: "", cost: "", notes: "", ...initial });
   const freight = FREIGHT.has(f.carrier);
+  const portal = f.carrier === "Carlile" ? "MyConnect" : f.carrier === "Amazon" ? "Amazon's order page" : "their portal";
   const set = (k: string, v: any) => setF((p: any) => ({ ...p, [k]: v }));
   const [guess, setGuess] = useState<string | null>(null);
   const tracking = useGet<{ enabled: boolean }>("/packages/tracking");
@@ -34,8 +35,8 @@ export function PackageForm({ pkg, initial, onClose }: { pkg?: any; initial?: an
         </Field>
         <Field label="Carrier"><select value={f.carrier} onChange={(e) => set("carrier", e.target.value)}>
           {CARRIERS.map((c) => <option key={c} value={c}>{c || (guess ? `Auto (${guess})` : "Auto-detect")}</option>)}</select></Field>
-        <Field label={freight ? "Tracking link (MyConnect or portal)" : "Tracking link (optional)"} className="wide"
-          hint={freight ? `${f.carrier} can't be tracked automatically. Paste the shipment's link from ${f.carrier === "Carlile" ? "MyConnect" : "their portal"} and it opens with one click, so everything stays in one place.`
+        <Field label={freight ? `Tracking link (${portal})` : "Tracking link (optional)"} className="wide"
+          hint={freight ? `${f.carrier} can't be tracked automatically. Paste the shipment's link from ${portal} and it opens with one click, so everything stays in one place.`
             : "Only if you want a different page than the carrier's usual tracking page."}>
           <input type="url" value={f.tracking_link} placeholder="https://…" onChange={(e) => set("tracking_link", e.target.value)} /></Field>
         <Field label="From (vendor)"><input type="text" value={f.vendor} onChange={(e) => set("vendor", e.target.value)} /></Field>
@@ -102,6 +103,7 @@ export default function Deliveries() {
       {tracking.data && !auto && <div className="alert info" style={{ marginBottom: 12 }}><Icon name="truck" />
         <span>Statuses are updated by hand right now. To have them update automatically from UPS, FedEx, USPS, DHL and others, add an EasyPost API key (<code>EASYPOST_API_KEY</code>) to the server settings.</span></div>}
       <ErrorNote error={refreshAll.error ?? refreshOne.error} />
+      <EmailPanel />
       <div className="spread" style={{ marginBottom: 12 }}>
         <span className="muted">{rows.filter((r) => !r.delivered).length} on the way
           {auto && lastCheck && <> · carriers last checked {dateTime(lastCheck)}</>}</span>
@@ -140,6 +142,7 @@ function PackageRow({ p, auto, refreshing, onEdit, onStatus, onRefresh }: {
         <div className="muted small">
           {[p.vendor, p.expected_date && (p.status === "delivered" ? `delivered ${shortDate(p.delivered_at)}` : `expected ${date(p.expected_date)}`), p.cost ? money(p.cost) : null].filter(Boolean).join(" · ")}
           {p.order_id && <> · <Link to={`/orders/${p.order_id}`}>order #{p.order_id}</Link></>}
+          {p.source === "email" && <> · <span className="badge info" title="Added from a shipping email">from email</span></>}
         </div>
         <div className="small row" style={{ gap: 6 }}>
           <a href={p.tracking_url} target="_blank" rel="noreferrer">{p.carrier} <span className="num">{p.tracking_number}</span> <Icon name="external" size={12} /></a>
@@ -172,6 +175,49 @@ function PackageRow({ p, auto, refreshing, onEdit, onStatus, onRefresh }: {
       {events.map((e, i) => <li key={i}><span className="muted small">{e.at ? dateTime(e.at) : ""}</span> {e.text}{e.where && <span className="muted"> · {e.where}</span>}</li>)}
     </ol>}
   </>);
+}
+
+const RESULT: Record<string, [string, string]> = {
+  created: ["good", "added"], updated: ["info", "updated"], skipped: ["warn", "needs a look"], failed: ["bad", "couldn't read"],
+};
+
+/** Shipping emails sent to the SaavIQ mailbox: where to send them, when it last checked, what came in. */
+function EmailPanel() {
+  const em = useGet<any>("/packages/email");
+  const check = useAct(() => api<{ handled: number }>("/packages/email/check", { method: "POST" }));
+  const [open, setOpen] = useState(false);
+  if (!em.data) return null;
+  const d = em.data;
+  if (!d.enabled) return null;
+  return (
+    <div className="card flat" style={{ marginBottom: 12 }}>
+      <div className="spread">
+        <div className="row" style={{ gap: 10 }}>
+          <Icon name="receipt" />
+          <div>
+            <b>Shipping emails</b> <span className="muted small">· send or forward them to <span className="num">{d.address}</span></span>
+            <div className="muted small">
+              Checked every 6 hours{d.last_check ? `, last ${dateTime(d.last_check)}` : ""}
+              {check.data && <> · {check.data.handled ? `${check.data.handled} new email${check.data.handled === 1 ? "" : "s"} handled` : "no new emails"}</>}
+              {d.recent.length > 0 && <> · <button className="linkish" onClick={() => setOpen(!open)}>{open ? "Hide recent" : `Recent (${d.recent.length})`}</button></>}
+            </div>
+          </div>
+        </div>
+        <button className="btn secondary sm" disabled={check.isPending} onClick={() => check.mutate(undefined)}>
+          <Icon name="refresh" size={14} /> {check.isPending ? "Checking…" : "Check email now"}</button>
+      </div>
+      {d.last_error && <div className="alert bad" style={{ marginTop: 10 }}><Icon name="alert" /><span>{d.last_error}</span></div>}
+      <ErrorNote error={check.error} />
+      {open && <table className="t" style={{ marginTop: 10 }}><tbody>{d.recent.map((r: any) => (
+        <tr key={r.id}>
+          <td className="nowrap small muted">{dateTime(r.received_at ?? r.created_at)}</td>
+          <td className="small">{r.subject || "(no subject)"}<div className="muted">{r.from_addr}{r.note ? ` · ${r.note}` : ""}</div></td>
+          <td className="right"><span className={`badge ${RESULT[r.result]?.[0] ?? ""}`}>{RESULT[r.result]?.[1] ?? r.result}</span></td>
+        </tr>))}</tbody></table>}
+      {open && d.recent.some((r: any) => r.result === "skipped" || r.result === "failed") && <p className="muted small" style={{ marginBottom: 0 }}>
+        Emails marked "needs a look" had no tracking or order number SaavIQ could use. They're in the "SaavIQ Needs a look" folder of the mailbox; add those packages by hand.</p>}
+    </div>
+  );
 }
 
 function CopyButton({ text }: { text: string }) {

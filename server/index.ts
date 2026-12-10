@@ -16,6 +16,7 @@ import { sales, payroll } from "./routes/finance.js";
 import reports from "./routes/reports.js";
 import users from "./routes/users.js";
 import { startTrackingLoop } from "./services/tracking.js";
+import { startEmailLoop } from "./services/emailInbox.js";
 
 const app = express();
 app.set("trust proxy", 1);
@@ -76,3 +77,4 @@ await migrate();
 await ensureOwner();
 app.listen(port, () => console.log(`[saaviq] listening on :${port}`));
 startTrackingLoop();
+startEmailLoop();

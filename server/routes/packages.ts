@@ -3,23 +3,12 @@ import { z } from "zod";
 import { q, one, today } from "../db.js";
 import { h, id, HttpError, optNum, optStr, optDate } from "../util.js";
 import { refreshPackage, refreshDue, trackingEnabled } from "../services/tracking.js";
+import { checkEmail, emailAddress, emailEnabled, emailState, recentImports } from "../services/emailInbox.js";
 
 const r = Router();
 
-export const CARRIERS = ["USPS", "UPS", "FedEx", "DHL", "Amazon", "OnTrac", "Carlile", "Lynden", "Alaska Air Cargo", "Other"] as const;
-/** Freight carriers the tracking service can't follow: tracked by hand, with a link to their own portal. */
-export const MANUAL_CARRIERS = new Set(["Carlile", "Lynden", "Alaska Air Cargo"]);
-
-/** Best-effort carrier guess from the tracking number format. */
-export function detectCarrier(tn: string): string | null {
-  const t = tn.replace(/\s+/g, "").toUpperCase();
-  if (/^1Z[0-9A-Z]{16}$/.test(t)) return "UPS";
-  if (/^TBA\d{9,}$/.test(t)) return "Amazon";
-  if (/^(94|93|92|95|94)\d{18,20}$/.test(t) || /^[A-Z]{2}\d{9}US$/.test(t)) return "USPS";
-  if (/^\d{12}$|^\d{15}$|^\d{20}$/.test(t)) return "FedEx";
-  if (/^\d{10}$/.test(t)) return "DHL";
-  return null;
-}
+export { CARRIERS, MANUAL_CARRIERS, detectCarrier } from "../services/carriers.js";
+import { MANUAL_CARRIERS, detectCarrier } from "../services/carriers.js";
 
 export function trackingUrl(carrier: string, tn: string, link?: string | null): string | null {
   if (link) return link;
@@ -82,6 +71,19 @@ r.post("/:id/refresh", h(async (req, res) => {
   const row = await refreshPackage(id(req));
   if (!row) throw new HttpError(404, "Not found");
   res.json(withUrl(row));
+}));
+
+/** Shipping emails: is the SaavIQ mailbox being read, and what came in lately. */
+r.get("/email", h(async (_req, res) => {
+  res.json({ enabled: emailEnabled(), address: emailAddress(), last_check: emailState.lastCheck, last_error: emailState.lastError,
+    reader: process.env.ANTHROPIC_API_KEY ? "claude" : "basic", recent: emailEnabled() ? await recentImports() : [] });
+}));
+
+r.post("/email/check", h(async (_req, res) => {
+  if (!emailEnabled()) throw new HttpError(400, "The SaavIQ mailbox isn't set up yet");
+  const handled = await checkEmail();
+  if (emailState.lastError) throw new HttpError(502, emailState.lastError);
+  res.json({ handled });
 }));
 
 r.get("/detect", h(async (req, res) => {
