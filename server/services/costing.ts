@@ -5,7 +5,7 @@ export interface CostItem {
   id: number; name: string; kind: "ingredient" | "packaging" | "supply"; base_unit: string;
   custom_units: CustomUnit[]; supplier_id: number | null; supplier_name: string | null;
   price_per_base: number | null; price_source: string | null; price_source_id: number | null;
-  price_date: string | null; price_supplier_name: string | null;
+  price_date: string | null; price_supplier_name: string | null; product_per_base: number | null;
 }
 export interface RecipeRow {
   id: number; name: string; kind: "menu" | "prep"; menu_section: string | null; menu_price: number | null;
@@ -63,7 +63,7 @@ export async function loadCostContext(override?: CostOverride) {
     q<CostItem>(`
       SELECT i.id, i.name, i.kind, i.base_unit, i.custom_units, i.supplier_id, s.name AS supplier_name,
              p.price_per_base, p.source AS price_source, p.source_id AS price_source_id,
-             p.observed_at AS price_date, ps.name AS price_supplier_name
+             p.observed_at AS price_date, ps.name AS price_supplier_name, p.product_per_base
       FROM items i
       LEFT JOIN suppliers s ON s.id = i.supplier_id
       LEFT JOIN item_current_price p ON p.item_id = i.id
@@ -165,6 +165,9 @@ export async function loadCostContext(override?: CostOverride) {
       return {
         item_id: it.id, name: it.name, kind: it.kind, base_unit: it.base_unit,
         qty_base: lf.qty_base * scale, cost: lf.cost * scale,
+        // part of the cost that is shipping (price_per_base already includes it)
+        shipping: it.price_per_base !== null && it.product_per_base !== null
+          ? lf.qty_base * scale * Math.max(0, Number(it.price_per_base) - Number(it.product_per_base)) : 0,
         price_per_base: it.price_per_base, supplier_name: it.price_supplier_name ?? it.supplier_name,
         price_source: it.price_source, price_source_id: it.price_source_id, price_date: it.price_date,
       };

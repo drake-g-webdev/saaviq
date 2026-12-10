@@ -93,6 +93,7 @@ export default function RecipeEditor() {
   const viewServing = servings.find((s) => String(s.serving_id) === view);
   const sources: any[] = viewServing ? viewServing.sources : c.sources;
   const sourcesTotal = sources.reduce((a, s) => a + s.cost, 0);
+  const sourcesShipping = sources.reduce((a, s) => a + (s.shipping ?? 0), 0);
   const sectionLabel = SECTION_LABELS[f.menu_section] ?? "Menu item";
 
   return (
@@ -191,7 +192,7 @@ export default function RecipeEditor() {
                 <td><Link to={`/inventory/${s.item_id}`}>{s.name}</Link></td>
                 <td><KindBadge kind={s.kind} /></td>
                 <td className="right num nowrap">{qty(s.qty_base, 3)} {s.base_unit}</td>
-                <td className="right num">{money(s.cost)}</td>
+                <td className="right num">{money(s.cost)}{s.shipping >= 0.005 && <div className="muted small nowrap">incl. {money(s.shipping)} shipping</div>}</td>
                 <td className="right"><div className="row" style={{ justifyContent: "flex-end", gap: 6, flexWrap: "nowrap" }}>
                   <div className="bar-meter" style={{ width: 60 }}><span style={{ width: `${sourcesTotal ? (s.cost / sourcesTotal) * 100 : 0}%` }} /></div>
                   <span className="num small" style={{ minWidth: 32, textAlign: "right" }}>{pct(sourcesTotal ? s.cost / sourcesTotal : null, 0)}</span></div></td>
@@ -200,7 +201,7 @@ export default function RecipeEditor() {
                   {unitMoney(s.price_per_base)}/{s.base_unit} · {s.price_source_id && SOURCE_LINK[s.price_source] ? <Link to={SOURCE_LINK[s.price_source](s.price_source_id)}>{SOURCE_LABEL[s.price_source] ?? s.price_source}</Link> : SOURCE_LABEL[s.price_source] ?? s.price_source} {date(s.price_date)}</>}</td>
               </tr>
             ))}</tbody>
-            {sources.length > 1 && <tfoot><tr><td colSpan={3}>Total</td><td className="right num">{money(sourcesTotal)}</td><td colSpan={3}></td></tr></tfoot>}
+            {sources.length > 1 && <tfoot><tr><td colSpan={3}>Total</td><td className="right num">{money(sourcesTotal)}{sourcesShipping >= 0.005 && <div className="muted small nowrap">incl. {money(sourcesShipping)} shipping</div>}</td><td colSpan={3}></td></tr></tfoot>}
           </table></div>
         </div>
       )}

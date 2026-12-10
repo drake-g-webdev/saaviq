@@ -31,7 +31,7 @@ export default function ReceiptReview() {
 
   useEffect(() => {
     if (!rec || rec.status === "scanning") return;
-    setH({ supplier_id: rec.supplier_id ?? "", store_name: rec.store_name ?? "", purchased_at: rec.purchased_at ?? "", subtotal: rec.subtotal ?? "", tax: rec.tax ?? "", total: rec.total ?? "" });
+    setH({ supplier_id: rec.supplier_id ?? "", store_name: rec.store_name ?? "", purchased_at: rec.purchased_at ?? "", subtotal: rec.subtotal ?? "", tax: rec.tax ?? "", shipping: rec.shipping ?? "", total: rec.total ?? "" });
     setLines(toLines(rec));
   }, [rec?.id, rec?.status]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -92,11 +92,12 @@ export default function ReceiptReview() {
                   {suppliers.data?.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></Field>
                 <Field label="Purchased"><input type="date" disabled={applied} value={h.purchased_at} onChange={(e) => setH({ ...h, purchased_at: e.target.value })} /></Field>
                 <Field label="Tax"><input type="number" step="0.01" disabled={applied} value={h.tax} onChange={(e) => setH({ ...h, tax: e.target.value })} /></Field>
+                <Field label="Shipping" hint="Split across the items and added to their true cost"><input type="number" step="0.01" min="0" disabled={applied} value={h.shipping} onChange={(e) => setH({ ...h, shipping: e.target.value })} /></Field>
                 <Field label="Receipt total"><input type="number" step="0.01" disabled={applied} value={h.total} onChange={(e) => setH({ ...h, total: e.target.value })} /></Field>
               </div>
               <p className="small muted" style={{ marginBottom: 0 }}>
-                Lines add up to <b>{money(sumLines)}</b>{h.total !== "" && <> + tax {money(Number(h.tax) || 0)} vs receipt total {money(Number(h.total))}
-                  {Math.abs(sumLines + (Number(h.tax) || 0) - Number(h.total)) > 0.05 && <span className="badge warn" style={{ marginLeft: 6 }}>doesn't match — check for a missed line</span>}</>}
+                Lines add up to <b>{money(sumLines)}</b>{h.total !== "" && <> + tax {money(Number(h.tax) || 0)}{Number(h.shipping) > 0 && <> + shipping {money(Number(h.shipping))}</>} vs receipt total {money(Number(h.total))}
+                  {Math.abs(sumLines + (Number(h.tax) || 0) + (Number(h.shipping) || 0) - Number(h.total)) > 0.05 && <span className="badge warn" style={{ marginLeft: 6 }}>doesn't match — check for a missed line</span>}</>}
               </p>
             </div>
 

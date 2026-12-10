@@ -3,6 +3,7 @@ import multer from "multer";
 import { z } from "zod";
 import { q, one, tx } from "../db.js";
 import { h, id, HttpError, optNum, optStr, optDate } from "../util.js";
+import { landedPrice, allocate } from "../services/shipping.js";
 import { toBase } from "../../shared/units.js";
 import { scanReceipt } from "../services/receiptAi.js";
 
@@ -61,7 +62,7 @@ const SaveBody = z.object({
   supplier_id: optNum,
   store_name: optStr,
   purchased_at: optDate,
-  subtotal: optNum, tax: optNum, total: optNum,
+  subtotal: optNum, tax: optNum, total: optNum, shipping: optNum,
   lines: z.array(z.object({
     id: z.number().int().optional(),
     description: z.string().min(1),
@@ -72,8 +73,8 @@ const SaveBody = z.object({
 });
 
 async function saveReview(c: any, receiptId: number, b: z.infer<typeof SaveBody>) {
-  await c.query(`UPDATE receipts SET supplier_id=$2, store_name=$3, purchased_at=$4, subtotal=$5, tax=$6, total=$7 WHERE id=$1`,
-    [receiptId, b.supplier_id, b.store_name, b.purchased_at, b.subtotal, b.tax, b.total]);
+  await c.query(`UPDATE receipts SET supplier_id=$2, store_name=$3, purchased_at=$4, subtotal=$5, tax=$6, total=$7, shipping=$8 WHERE id=$1`,
+    [receiptId, b.supplier_id, b.store_name, b.purchased_at, b.subtotal, b.tax, b.total, b.shipping]);
   const { rows: old } = await c.query("SELECT * FROM receipt_lines WHERE receipt_id=$1", [receiptId]);
   const prev = new Map<number, any>(old.map((o: any) => [o.id, o]));
   await c.query("DELETE FROM receipt_lines WHERE receipt_id=$1", [receiptId]);
@@ -108,18 +109,24 @@ r.post("/:id/apply", h(async (req, res) => {
     if (!rec) throw new HttpError(404, "Not found");
     if (rec.status === "applied") throw new HttpError(400, "Already applied");
     await saveReview(c, receiptId, b);
-    const { rows: [r2] } = await c.query("SELECT supplier_id, COALESCE(purchased_at, CURRENT_DATE)::text AS d FROM receipts WHERE id=$1", [receiptId]);
+    const { rows: [r2] } = await c.query("SELECT supplier_id, COALESCE(purchased_at, CURRENT_DATE)::text AS d, shipping FROM receipts WHERE id=$1", [receiptId]);
     const { rows: lines } = await c.query(`SELECT l.*, i.name, i.base_unit, i.custom_units FROM receipt_lines l
       JOIN items i ON i.id=l.item_id WHERE l.receipt_id=$1 AND NOT l.ignore`, [receiptId]);
     const problems: string[] = [];
     let priced = 0;
-    for (const l of lines) {
+    // A receipt is the full record of what was paid: its shipping (often none) is split across the lines by cost.
+    const shares = allocate(Number(r2.shipping ?? 0), lines.map((l: any) => Number(l.line_total ?? 0)));
+    for (const [idx, l] of lines.entries()) {
       if (l.qty === null || !l.unit || l.line_total === null) { problems.push(`${l.name}: needs qty, unit and price`); continue; }
       const qtyBase = toBase(Number(l.qty), l.unit, l.base_unit, l.custom_units);
       if (!qtyBase) { problems.push(`${l.name}: can't convert ${l.unit} to ${l.base_unit}`); continue; }
-      await c.query(`INSERT INTO item_prices(item_id,price_per_base,qty,unit,total,supplier_id,source,source_id,observed_at)
-                     VALUES ($1,$2,$3,$4,$5,$6,'receipt',$7,$8)`,
-        [l.item_id, Number(l.line_total) / qtyBase, l.qty, l.unit, l.line_total, r2.supplier_id, receiptId, r2.d]);
+      const lp = landedPrice(l, Number(l.line_total), qtyBase, shares[idx] ?? 0);
+      await c.query("UPDATE receipt_lines SET shipping=$2 WHERE id=$1", [l.id, lp.shipping]);
+      await c.query(`INSERT INTO item_prices(item_id,price_per_base,qty,unit,total,supplier_id,source,source_id,observed_at,
+                       product_per_base,qty_base,shipping,shipping_estimated)
+                     VALUES ($1,$2,$3,$4,$5,$6,'receipt',$7,$8,$9,$10,$11,false)`,
+        [l.item_id, lp.price_per_base, l.qty, l.unit, l.line_total, r2.supplier_id, receiptId, r2.d,
+         lp.product_per_base, lp.qty_base, lp.shipping]);
       if (l.add_to_stock) await c.query("UPDATE items SET on_hand=on_hand+$2 WHERE id=$1", [l.item_id, qtyBase]);
       priced++;
     }

@@ -15,6 +15,7 @@ const ReceiptSchema = z.object({
   purchased_at: z.string().nullable().describe("Purchase date as YYYY-MM-DD, or null if not printed"),
   subtotal: z.number().nullable(),
   tax: z.number().nullable(),
+  shipping: z.number().nullable().describe("Shipping, delivery or freight charged on this receipt/invoice, or null if none"),
   total: z.number().nullable(),
   lines: z.array(z.object({
     description: z.string().describe("Line text as printed, expanded into plain words where abbreviations are obvious"),
@@ -34,7 +35,7 @@ const ReceiptSchema = z.object({
 
 const SYSTEM = `You read grocery and restaurant-supply receipts for Saavedra's, a sandwich and ice cream shop, and turn them into structured purchase lines.
 
-For each purchased product on the receipt, return one line. Skip non-product lines (subtotal, tax, payment, change, loyalty points, bag fees unless they are a real product). Apply line-level discounts/coupons to the product they belong to so line_total is what was actually paid.
+For each purchased product on the receipt, return one line. Skip non-product lines (subtotal, tax, payment, change, loyalty points, bag fees unless they are a real product). Shipping, delivery and freight charges are not product lines either: put their total in \`shipping\` instead. Apply line-level discounts/coupons to the product they belong to so line_total is what was actually paid.
 
 Quantities matter most: the shop prices everything per standard unit (${UNIT_CODES.join(", ")}). Work out the total amount purchased using the package size in the description when it is printed (e.g. "BUTTER 4/1LB x2" = 8 lb; "MILK GAL 2 @ 4.29" = 2 gal; weighed produce "1.37 lb @ 2.99/lb" = 1.37 lb). If the receipt only shows a count of packages and the size is not printed, use the matched catalog item's custom units when one fits (e.g. "case"), otherwise use "each" with the package count and lower your confidence.
 
@@ -99,8 +100,8 @@ export async function scanReceipt(receiptId: number) {
       }
       const date = data.purchased_at && /^\d{4}-\d{2}-\d{2}$/.test(data.purchased_at) ? data.purchased_at : null;
       await c.query(`UPDATE receipts SET status='review', error=NULL, store_name=$2, purchased_at=COALESCE($3::date, purchased_at, CURRENT_DATE),
-                     subtotal=$4, tax=$5, total=$6, supplier_id=COALESCE(supplier_id,$7), raw_ai=$8 WHERE id=$1`,
-        [receiptId, data.store_name, date, data.subtotal, data.tax, data.total, supplier?.id ?? null, JSON.stringify(data)]);
+                     subtotal=$4, tax=$5, total=$6, supplier_id=COALESCE(supplier_id,$7), raw_ai=$8, shipping=$9 WHERE id=$1`,
+        [receiptId, data.store_name, date, data.subtotal, data.tax, data.total, supplier?.id ?? null, JSON.stringify(data), data.shipping]);
     });
   } catch (err: any) {
     let msg = err?.message ?? String(err);

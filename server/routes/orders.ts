@@ -2,6 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { q, one, tx } from "../db.js";
 import { h, id, HttpError, optNum, optStr, optDate } from "../util.js";
+import { landedPrice, allocate } from "../services/shipping.js";
 import { toBase } from "../../shared/units.js";
 import { buildOrderList } from "./suppliers.js";
 
@@ -19,10 +20,11 @@ const Body = z.object({
   order_date: optDate,
   expected_date: optDate,
   notes: optStr,
+  shipping: optNum,
   lines: z.array(LineBody).default([]),
 });
 
-const totalSql = `(SELECT COALESCE(sum(ol.qty * ol.unit_price),0) FROM order_lines ol WHERE ol.order_id=o.id)`;
+const totalSql = `((SELECT COALESCE(sum(COALESCE(ol.received_qty, ol.qty) * ol.unit_price),0) FROM order_lines ol WHERE ol.order_id=o.id) + COALESCE(o.shipping,0))`;
 
 r.get("/", h(async (req, res) => {
   const status = req.query.status as string | undefined;
@@ -65,9 +67,9 @@ r.post("/", h(async (req, res) => {
   if (b.status === "received") throw new HttpError(400, "Use the receive action to receive an order");
   const o = await tx(async (c) => {
     const { rows: [o] } = await c.query(
-      `INSERT INTO orders(supplier_id,status,order_date,expected_date,notes,created_by)
-       VALUES ($1,$2,COALESCE($3::date,CURRENT_DATE),$4,$5,$6) RETURNING *`,
-      [b.supplier_id, b.status, b.order_date, b.expected_date, b.notes, req.user!.id]);
+      `INSERT INTO orders(supplier_id,status,order_date,expected_date,notes,created_by,shipping)
+       VALUES ($1,$2,COALESCE($3::date,CURRENT_DATE),$4,$5,$6,$7) RETURNING *`,
+      [b.supplier_id, b.status, b.order_date, b.expected_date, b.notes, req.user!.id, b.shipping]);
     await writeLines(c, o.id, b.lines);
     return o;
   });
@@ -96,8 +98,8 @@ r.put("/:id", h(async (req, res) => {
   if (existing.status === "received") throw new HttpError(400, "Received orders are locked");
   if (b.status === "received") throw new HttpError(400, "Use the receive action to receive an order");
   await tx(async (c) => {
-    await c.query("UPDATE orders SET supplier_id=$2,status=$3,order_date=COALESCE($4::date,order_date),expected_date=$5,notes=$6 WHERE id=$1",
-      [orderId, b.supplier_id, b.status, b.order_date, b.expected_date, b.notes]);
+    await c.query("UPDATE orders SET supplier_id=$2,status=$3,order_date=COALESCE($4::date,order_date),expected_date=$5,notes=$6,shipping=$7 WHERE id=$1",
+      [orderId, b.supplier_id, b.status, b.order_date, b.expected_date, b.notes, b.shipping]);
     await writeLines(c, orderId, b.lines);
   });
   res.json(await getOrder(orderId));
@@ -106,6 +108,8 @@ r.put("/:id", h(async (req, res) => {
 /** Receive an order: add to stock and record prices for every line with a unit price. */
 const ReceiveBody = z.object({
   received_at: optDate,
+  /** Shipping actually charged for the whole order; split across the lines by cost. Omit to keep what's on the order. */
+  shipping: optNum.optional(),
   lines: z.array(z.object({ id: z.number().int(), received_qty: z.coerce.number().nonnegative(), unit_price: optNum })).default([]),
 });
 r.post("/:id/receive", h(async (req, res) => {
@@ -117,19 +121,31 @@ r.post("/:id/receive", h(async (req, res) => {
     if (o.status === "received") throw new HttpError(400, "Already received");
     const { rows: [{ d }] } = await c.query("SELECT COALESCE($1::date, CURRENT_DATE)::text AS d", [b.received_at]);
     const { rows: lines } = await c.query(
-      "SELECT ol.*, i.base_unit, i.custom_units FROM order_lines ol JOIN items i ON i.id=ol.item_id WHERE order_id=$1", [orderId]);
-    for (const l of lines) {
+      "SELECT ol.*, i.base_unit, i.custom_units, i.ship_cost, i.ship_unit FROM order_lines ol JOIN items i ON i.id=ol.item_id WHERE order_id=$1", [orderId]);
+    const orderShipping = b.shipping !== undefined ? b.shipping : (o.shipping === null ? null : Number(o.shipping));
+    if (b.shipping !== undefined) await c.query("UPDATE orders SET shipping=$2 WHERE id=$1", [orderId, b.shipping]);
+    const got = lines.map((l: any) => {
       const upd = b.lines.find((x) => x.id === l.id);
       const qty = upd ? upd.received_qty : Number(l.qty);
       const price = upd && upd.unit_price !== null ? upd.unit_price : l.unit_price;
-      await c.query("UPDATE order_lines SET received_qty=$2, unit_price=$3 WHERE id=$1", [l.id, qty, price]);
+      return { l, qty, price: price === null || price === undefined ? null : Number(price) };
+    });
+    // Shipping on the order is split across what arrived, by cost; with none entered, each item's usual shipping is used.
+    const shares = orderShipping === null ? null
+      : allocate(orderShipping, got.map((g) => (g.qty > 0 ? g.qty * (g.price ?? 0) : 0)));
+    for (const [i, { l, qty, price }] of got.entries()) {
       const perUnitBase = toBase(1, l.unit, l.base_unit, l.custom_units);
+      const share = shares ? (qty > 0 ? shares[i] : 0) : null;
+      const lp = perUnitBase && qty > 0 && price !== null ? landedPrice(l, qty * price, qty * perUnitBase, share) : null;
+      await c.query("UPDATE order_lines SET received_qty=$2, unit_price=$3, shipping=$4 WHERE id=$1", [l.id, qty, price, lp ? lp.shipping : share]);
       if (!perUnitBase || qty <= 0) continue;
       await c.query("UPDATE items SET on_hand = on_hand + $2 WHERE id=$1", [l.item_id, qty * perUnitBase]);
-      if (price !== null && price !== undefined) {
-        await c.query(`INSERT INTO item_prices(item_id,price_per_base,qty,unit,total,supplier_id,source,source_id,observed_at)
-                       VALUES ($1,$2,$3,$4,$5,$6,'order',$7,$8)`,
-          [l.item_id, Number(price) / perUnitBase, qty, l.unit, qty * Number(price), o.supplier_id, orderId, d]);
+      if (lp) {
+        await c.query(`INSERT INTO item_prices(item_id,price_per_base,qty,unit,total,supplier_id,source,source_id,observed_at,
+                         product_per_base,qty_base,shipping,shipping_estimated)
+                       VALUES ($1,$2,$3,$4,$5,$6,'order',$7,$8,$9,$10,$11,$12)`,
+          [l.item_id, lp.price_per_base, qty, l.unit, qty * price!, o.supplier_id, orderId, d,
+           lp.product_per_base, lp.qty_base, lp.shipping, lp.shipping_estimated]);
       }
     }
     await c.query("UPDATE orders SET status='received', received_at=$2 WHERE id=$1", [orderId, d]);

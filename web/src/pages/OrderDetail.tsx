@@ -22,6 +22,7 @@ export default function OrderDetail() {
   const [receiving, setReceiving] = useState(false);
   const [rcv, setRcv] = useState<Record<number, { qty: string; price: string }>>({});
   const [rcvDate, setRcvDate] = useState(todayISO());
+  const [rcvShip, setRcvShip] = useState("");
   const [addPkg, setAddPkg] = useState(false);
   const [pick, setPick] = useState("");
   const [params, setParams] = useSearchParams();
@@ -32,21 +33,24 @@ export default function OrderDetail() {
 
   useEffect(() => {
     if (!o) return;
-    setF({ supplier_id: o.supplier_id ?? "", status: o.status, order_date: o.order_date, expected_date: o.expected_date ?? "", notes: o.notes ?? "" });
+    setF({ supplier_id: o.supplier_id ?? "", status: o.status, order_date: o.order_date, expected_date: o.expected_date ?? "", notes: o.notes ?? "",
+      shipping: o.shipping === null ? "" : String(o.shipping) });
+    setRcvShip(o.shipping === null ? "" : String(o.shipping));
     setLines(o.lines.map((l: any) => ({ id: l.id, item_id: l.item_id, qty: String(l.qty), unit: l.unit, unit_price: l.unit_price === null ? "" : String(l.unit_price) })));
     setRcv(Object.fromEntries(o.lines.map((l: any) => [l.id, { qty: String(l.qty), price: l.unit_price === null ? "" : String(l.unit_price) }])));
   }, [o]);
 
   const save = useAct((status?: string) => api(`/orders/${id}`, { method: "PUT", body: { ...f, status: status ?? f.status, lines: lines.map((l) => ({ ...l, qty: Number(l.qty), unit_price: l.unit_price })) } }));
   const receive = useAct(() => api(`/orders/${id}/receive`, {
-    body: { received_at: rcvDate, lines: Object.entries(rcv).map(([lid, v]) => ({ id: Number(lid), received_qty: Number(v.qty), unit_price: v.price })) },
+    body: { received_at: rcvDate, shipping: rcvShip, lines: Object.entries(rcv).map(([lid, v]) => ({ id: Number(lid), received_qty: Number(v.qty), unit_price: v.price })) },
   }), () => setReceiving(false));
   const del = useAct(() => api(`/orders/${id}`, { method: "DELETE" }), () => nav("/orders"));
 
   if (isLoading || !o || !f) return <Loading />;
   const locked = o.status === "received" || o.status === "cancelled";
   const itemMap = new Map((items.data ?? []).map((i) => [i.id, i]));
-  const total = lines.reduce((s, l) => s + (Number(l.qty) || 0) * (Number(l.unit_price) || 0), 0);
+  const subtotal = lines.reduce((s, l) => s + (Number(l.qty) || 0) * (Number(l.unit_price) || 0), 0);
+  const total = subtotal + (Number(f.shipping) || 0);
   const pickable = (items.data ?? []).filter((i) => i.active && !lines.some((l) => l.item_id === i.id))
     .sort((a, b) => Number(b.supplier_id === Number(f.supplier_id)) - Number(a.supplier_id === Number(f.supplier_id)) || a.name.localeCompare(b.name));
 
@@ -83,6 +87,8 @@ export default function OrderDetail() {
           <Field label="Status"><select disabled={locked} value={f.status} onChange={(e) => setF({ ...f, status: e.target.value })}>
             <option value="draft">draft</option><option value="placed">placed</option><option value="cancelled">cancelled</option>
             {o.status === "received" && <option value="received">received</option>}</select></Field>
+          <Field label="Shipping ($)" hint="Split across the items by cost and added to their true unit cost. Blank uses each item's usual shipping.">
+            <input type="number" step="0.01" min="0" disabled={locked} value={f.shipping} placeholder="0.00" onChange={(e) => setF({ ...f, shipping: e.target.value })} /></Field>
           <Field label="Notes" className="wide"><input type="text" disabled={locked} value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></Field>
         </div>
       </div>
@@ -108,7 +114,12 @@ export default function OrderDetail() {
               );
             })}
           </tbody>
-          <tfoot><tr><td colSpan={4}>Total</td><td className="right num">{money(total)}</td><td colSpan={2}></td></tr></tfoot>
+          <tfoot>
+            {Number(f.shipping) > 0 && <>
+              <tr><td colSpan={4}>Items</td><td className="right num">{money(subtotal)}</td><td colSpan={2}></td></tr>
+              <tr><td colSpan={4}>Shipping</td><td className="right num">{money(Number(f.shipping))}</td><td colSpan={2}></td></tr></>}
+            <tr><td colSpan={4}>Total</td><td className="right num">{money(total)}</td><td colSpan={2}></td></tr>
+          </tfoot>
         </table></div>
         {!locked && (
           <div className="row no-print" style={{ marginTop: 12 }}>
@@ -136,7 +147,11 @@ export default function OrderDetail() {
           <button className="btn secondary" onClick={() => setReceiving(false)}>Cancel</button>
           <button className="btn" disabled={receive.isPending} onClick={() => receive.mutate(undefined)}>Receive & update stock</button></>}>
           <p className="muted" style={{ marginTop: 0 }}>Confirm what actually arrived and what it cost. This adds stock, records new prices, and marks linked packages delivered.</p>
-          <Field label="Received on"><input type="date" value={rcvDate} onChange={(e) => setRcvDate(e.target.value)} style={{ maxWidth: 200 }} /></Field>
+          <div className="row" style={{ alignItems: "flex-end" }}>
+            <Field label="Received on"><input type="date" value={rcvDate} onChange={(e) => setRcvDate(e.target.value)} style={{ maxWidth: 200 }} /></Field>
+            <Field label="Shipping charged ($)" hint="From the invoice. Blank uses each item's usual shipping.">
+              <input type="number" step="0.01" min="0" value={rcvShip} placeholder="0.00" onChange={(e) => setRcvShip(e.target.value)} style={{ maxWidth: 160 }} /></Field>
+          </div>
           <table className="t" style={{ marginTop: 12 }}>
             <thead><tr><th>Item</th><th>Ordered</th><th style={{ width: 110 }}>Received</th><th style={{ width: 120 }}>Price / unit</th></tr></thead>
             <tbody>{o.lines.map((l: any) => (

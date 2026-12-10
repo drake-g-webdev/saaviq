@@ -1,11 +1,13 @@
 import { useState } from "react";
 import { api, useAct, useGet, type Item, type Supplier } from "../api";
 import { Modal, Field, ErrorNote } from "./ui";
-import { UNITS, UNIT_CODES, compatibleUnits } from "../../../shared/units";
+import { UNITS, UNIT_CODES, compatibleUnits, toBase } from "../../../shared/units";
+import { unitMoney } from "../fmt";
 
 const blank = {
   name: "", kind: "ingredient", category: "", base_unit: "lb", custom_units: [] as { name: string; qty_in_base: number | string }[],
   supplier_id: "" as any, supplier_sku: "", order_unit: "", par_level: "" as any, on_hand: 0 as any, storage: "", notes: "", active: true,
+  ship_cost: "" as any, ship_unit: "",
 };
 
 export function UnitSelect({ value, onChange, units }: { value: string; onChange: (u: string) => void; units?: string[] }) {
@@ -27,6 +29,7 @@ export default function ItemForm({ item, initial, onClose, onSaved }: {
   const [f, setF] = useState<typeof blank>(() => item ? {
     ...blank, ...item, supplier_id: item.supplier_id ?? "", supplier_sku: item.supplier_sku ?? "", order_unit: item.order_unit ?? "",
     par_level: item.par_level ?? "", storage: item.storage ?? "", notes: item.notes ?? "",
+    ship_cost: item.ship_cost ?? "", ship_unit: item.ship_unit ?? "",
   } as any : { ...blank, ...initial });
   const set = (k: keyof typeof blank, v: any) => setF((p) => ({ ...p, [k]: v }));
   const save = useAct(async () => {
@@ -35,6 +38,9 @@ export default function ItemForm({ item, initial, onClose, onSaved }: {
   }, (it) => { onSaved?.(it); onClose(); });
 
   const unitsForOrder = compatibleUnits(f.base_unit, f.custom_units.filter((c) => c.name) as any);
+  const shipUnit = f.ship_unit || f.order_unit || f.base_unit;
+  const shipPerUnitBase = toBase(1, shipUnit, f.base_unit, f.custom_units.filter((c) => c.name).map((c) => ({ name: c.name, qty_in_base: Number(c.qty_in_base) })));
+  const shipPreview = f.ship_cost !== "" && Number(f.ship_cost) > 0 && shipPerUnitBase ? Number(f.ship_cost) / shipPerUnitBase : null;
 
   return (
     <Modal title={item ? `Edit ${item.name}` : "New inventory item"} onClose={onClose} wide footer={<>
@@ -91,6 +97,16 @@ export default function ItemForm({ item, initial, onClose, onSaved }: {
           <Field label={`Par level (${f.base_unit})`} hint="Order lists top you back up to this"><input type="number" step="any" value={f.par_level} onChange={(e) => set("par_level", e.target.value)} /></Field>
           <Field label="Order in">
             <UnitSelect value={f.order_unit || f.base_unit} onChange={(u) => set("order_unit", u === f.base_unit ? "" : u)} units={unitsForOrder} />
+          </Field>
+          <Field label="Usual shipping" className="wide"
+            hint={shipPreview !== null ? `Adds about ${unitMoney(shipPreview)} per ${f.base_unit.replace(/_/g, " ")} to the true cost, unless an order or receipt shows the actual shipping.`
+              : "For items ordered online: about how much shipping you pay, so it's counted in the unit cost."}>
+            <div className="row" style={{ flexWrap: "nowrap" }}>
+              <span className="small">$</span>
+              <input type="number" step="0.01" min="0" style={{ maxWidth: 120 }} placeholder="90.00" value={f.ship_cost} onChange={(e) => set("ship_cost", e.target.value)} />
+              <span className="small nowrap">per</span>
+              <div style={{ maxWidth: 160 }}><UnitSelect value={shipUnit} onChange={(u) => set("ship_unit", u)} units={unitsForOrder} /></div>
+            </div>
           </Field>
           <Field label="Notes" className="wide"><textarea value={f.notes} onChange={(e) => set("notes", e.target.value)} /></Field>
           <label className="field inline"><input type="checkbox" checked={f.active} onChange={(e) => set("active", e.target.checked)} /> Active</label>

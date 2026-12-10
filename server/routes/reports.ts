@@ -12,11 +12,11 @@ const COGS_KINDS = ["ingredient", "packaging", "unassigned"];
 async function purchasesByKind(from: string, to: string) {
   const rows = await q<{ kind: string; amount: number }>(`
     SELECT kind, sum(amount)::float AS amount FROM (
-      SELECT COALESCE(i.kind,'unassigned') AS kind, l.line_total AS amount
+      SELECT COALESCE(i.kind,'unassigned') AS kind, l.line_total + COALESCE(l.shipping,0) AS amount
       FROM receipts r JOIN receipt_lines l ON l.receipt_id=r.id LEFT JOIN items i ON i.id=l.item_id
       WHERE r.status='applied' AND NOT l.ignore AND r.purchased_at BETWEEN $1 AND $2
       UNION ALL
-      SELECT i.kind, COALESCE(ol.received_qty, ol.qty) * COALESCE(ol.unit_price,0)
+      SELECT i.kind, COALESCE(ol.received_qty, ol.qty) * COALESCE(ol.unit_price,0) + COALESCE(ol.shipping,0)
       FROM orders o JOIN order_lines ol ON ol.order_id=o.id JOIN items i ON i.id=ol.item_id
       WHERE o.status='received' AND o.received_at BETWEEN $1 AND $2
     ) x GROUP BY kind`, [from, to]);
