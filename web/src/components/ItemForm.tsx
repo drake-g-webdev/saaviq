@@ -68,6 +68,16 @@ export default function ItemForm({ item, initial, onClose, onSaved }: {
             </select>
           </Field>
           <Field label="Supplier SKU / item #"><input type="text" value={f.supplier_sku} onChange={(e) => set("supplier_sku", e.target.value)} /></Field>
+          <Field label="Usual shipping" className="wide"
+            hint={shipPreview !== null ? `Adds about ${unitMoney(shipPreview)} per ${f.base_unit.replace(/_/g, " ")} to the true cost, unless an order or receipt shows the actual shipping.`
+              : "For items ordered online: about how much shipping you pay, so it's counted in the unit cost."}>
+            <div className="row" style={{ flexWrap: "nowrap" }}>
+              <span className="small">$</span>
+              <input type="number" step="0.01" min="0" style={{ maxWidth: 120 }} placeholder="90.00" value={f.ship_cost} onChange={(e) => set("ship_cost", e.target.value)} />
+              <span className="small nowrap">per</span>
+              <div style={{ maxWidth: 160 }}><UnitSelect value={shipUnit} onChange={(u) => set("ship_unit", u)} units={unitsForOrder} /></div>
+            </div>
+          </Field>
           <Field label="Storage"><input type="text" value={f.storage} placeholder="Walk-in, dry, freezer…" onChange={(e) => set("storage", e.target.value)} /></Field>
         </div>
 
@@ -97,16 +107,6 @@ export default function ItemForm({ item, initial, onClose, onSaved }: {
           <Field label={`Par level (${f.base_unit})`} hint="Order lists top you back up to this"><input type="number" step="any" value={f.par_level} onChange={(e) => set("par_level", e.target.value)} /></Field>
           <Field label="Order in">
             <UnitSelect value={f.order_unit || f.base_unit} onChange={(u) => set("order_unit", u === f.base_unit ? "" : u)} units={unitsForOrder} />
-          </Field>
-          <Field label="Usual shipping" className="wide"
-            hint={shipPreview !== null ? `Adds about ${unitMoney(shipPreview)} per ${f.base_unit.replace(/_/g, " ")} to the true cost, unless an order or receipt shows the actual shipping.`
-              : "For items ordered online: about how much shipping you pay, so it's counted in the unit cost."}>
-            <div className="row" style={{ flexWrap: "nowrap" }}>
-              <span className="small">$</span>
-              <input type="number" step="0.01" min="0" style={{ maxWidth: 120 }} placeholder="90.00" value={f.ship_cost} onChange={(e) => set("ship_cost", e.target.value)} />
-              <span className="small nowrap">per</span>
-              <div style={{ maxWidth: 160 }}><UnitSelect value={shipUnit} onChange={(u) => set("ship_unit", u)} units={unitsForOrder} /></div>
-            </div>
           </Field>
           <Field label="Notes" className="wide"><textarea value={f.notes} onChange={(e) => set("notes", e.target.value)} /></Field>
           <label className="field inline"><input type="checkbox" checked={f.active} onChange={(e) => set("active", e.target.checked)} /> Active</label>
