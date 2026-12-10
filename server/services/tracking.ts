@@ -14,8 +14,12 @@ const STALE_HOURS = 2;
 /** Stop checking packages that have been open this long without arriving. */
 const GIVE_UP_DAYS = 60;
 
-// Our carrier names → EasyPost's. Others are left for EasyPost to detect from the number.
-const EP_CARRIER: Record<string, string> = { USPS: "USPS", UPS: "UPS", FedEx: "FedEx" };
+// Our carrier names → EasyPost's, tried in order. EasyPost's own built-in carrier accounts go by "…Default"
+// names (FedEx tracking only works as "FedExDefault" unless you've connected your own FedEx account).
+// Anything else is left for EasyPost to detect from the number.
+const EP_CARRIER: Record<string, string[]> = {
+  USPS: ["USPS"], UPS: ["UPS"], FedEx: ["FedExDefault", "FedEx"], DHL: ["DHLExpressDefault", "DHLExpress"],
+};
 
 type Detail = { message?: string; description?: string; status?: string; datetime?: string;
   tracking_location?: { city?: string | null; state?: string | null; country?: string | null; zip?: string | null } };
@@ -30,18 +34,19 @@ async function ep<T>(path: string, init?: { method?: string; body?: unknown }): 
     signal: AbortSignal.timeout(20_000),
   });
   const data: any = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data?.error?.message || `Tracking service error (${res.status})`);
+  if (!res.ok) throw Object.assign(new Error(data?.error?.message || `Tracking service error (${res.status})`), { code: data?.error?.code });
   return data as T;
 }
 
 async function createTracker(tn: string, carrier: string): Promise<Tracker> {
   const tracking_code = tn.replace(/\s+/g, "");
-  const epCarrier = EP_CARRIER[carrier];
-  if (epCarrier) {
-    try { return await ep<Tracker>("/trackers", { method: "POST", body: { tracker: { tracking_code, carrier: epCarrier } } }); }
-    catch { /* wrong carrier guess: fall through and let EasyPost detect it */ }
+  let firstError: unknown = null;
+  for (const c of EP_CARRIER[carrier] ?? []) {
+    try { return await ep<Tracker>("/trackers", { method: "POST", body: { tracker: { tracking_code, carrier: c } } }); }
+    catch (e) { firstError ??= e; /* try the next name, then let EasyPost detect it */ }
   }
-  return ep<Tracker>("/trackers", { method: "POST", body: { tracker: { tracking_code } } });
+  try { return await ep<Tracker>("/trackers", { method: "POST", body: { tracker: { tracking_code } } }); }
+  catch (e) { throw firstError ?? e; }
 }
 
 const STATUS: Record<string, string> = {
